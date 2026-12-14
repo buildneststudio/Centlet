@@ -45,10 +45,22 @@ test('AGPL v3 notices agree across the app, container and Node metadata',()=>{
   assert.ok(read(root,'app/public/index.html').includes('© 2026 Centlet contributors'));
 });
 
+test('two-file installation follows the registry while keeping existing volumes and keys',()=>{
+  const compose=read(root,'compose.yaml');
+  assert.ok(compose.includes('image: ghcr.io/buildneststudio/centlet:${CENTLET_VERSION:-latest}'));
+  assert.doesNotMatch(compose,/^\s*(?:build|include|extends|env_file):/m);
+  assert.match(compose,/^name: centlet-cloud$/m);
+  assert.ok(compose.includes('dbdata:/var/lib/postgresql/data'));
+  assert.ok(compose.includes('${CENTLET_KEYS:-~/.centlet/${COMPOSE_PROJECT_NAME}}/app:/keys:ro'));
+  assert.ok(compose.includes('${CENTLET_STORAGE:-./storage}:/storage'));
+  assert.doesNotMatch(read(root,'.env.example'),/^CENTLET_VERSION=/m);
+});
+
 test('source installer has the server, schema, web manifest and mobile icons',t=>{
   const out=pack(t,'source');
   assert.equal(read(out,'.env'),read(root,'.env.example'));
   assert.match(read(out,'compose.yaml'),/build: \.\/app/);
+  assert.doesNotMatch(read(out,'compose.yaml'),/ghcr\.io|CENTLET_VERSION/);
   const manifest=JSON.parse(read(out,'app/public/manifest.webmanifest'));
   const files=['server/start.js','server/audit.sql','package-lock.json','Dockerfile','.dockerignore',
     'public/index.html','public/js/welcome.js','public/css/welcome.css',
@@ -64,6 +76,7 @@ test('image installer pins the digest and excludes local settings and sources',t
   const out=pack(t,image);
   assert.ok(read(out,'compose.yaml').includes('image: '+image));
   assert.doesNotMatch(read(out,'compose.yaml'),/^\s*build:/m);
+  assert.doesNotMatch(read(out,'compose.yaml'),/CENTLET_VERSION/);
   for(const file of ['app','.env'])assert.equal(fs.existsSync(path.join(out,file)),false);
 });
 

@@ -23,7 +23,7 @@ $env:CENTLET_TRUSTED_PROXY = ''
 $env:CENTLET_STORAGE = "$env:TEMP/centlet-check-storage"
 $env:CENTLET_LOG_ADMIN_ID = [guid]::NewGuid().ToString()
 New-Item -ItemType Directory -Force -Path "$env:CENTLET_KEYS/app","$env:CENTLET_KEYS/admin"
-docker compose -p centlet-check up -d --build --wait --remove-orphans
+docker compose -p centlet-check -f compose.yaml -f app/compose.build.yaml up -d --build --wait --remove-orphans
 Get-Content -Raw -Encoding utf8 tests/integration/accounts.cjs | docker compose -p centlet-check exec -T --user node web node
 Get-Content -Raw -Encoding utf8 tests/integration/diagnostics.cjs | docker compose -p centlet-check exec -T --user node web node
 Get-Content -Raw -Encoding utf8 tests/load/logging.cjs | docker compose -p centlet-check exec -T --user node web node
@@ -44,8 +44,8 @@ When finished, remove only the disposable project with `docker compose -p centle
 Use a fresh terminal and a Docker Compose version that supports `!override` and `!reset`. This resource-intensive run creates its own database and keys and publishes no ports. The tests generate synthetic users and records. Run it on a machine with spare capacity.
 
 ```sh
-docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml up -d --build --wait --remove-orphans
-docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml exec -T --user node web node /qa/run.cjs
+docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f tests/load/compose.yaml up -d --build --wait --remove-orphans
+docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f tests/load/compose.yaml exec -T --user node web node /qa/run.cjs
 ```
 
 The runner checks a population of 100,000 test accounts, session lookups, sign-ins, concurrent edits and mixed traffic. The population size measures stored users. Interpret it separately from simultaneous sign-ins, error rates and response times. Some tests exercise server functions directly and omit the HTTP rate limiter. A local run cannot establish a public deployment’s maximum user count.

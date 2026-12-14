@@ -1,0 +1,5 @@
+# Developers can build local changes without replacing a downloaded registry tag.
+services:
+  web:
+    image: !reset null
+    build: ./app

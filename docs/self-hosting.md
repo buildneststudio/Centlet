@@ -92,9 +92,29 @@ docker compose up -d --wait
 
 4. Sign in, check balances and open a saved attachment. Verify the restored data before relying on the backup.
 
-**To update**, back up first. The first upgrade from database attachments automatically writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. Preserve the storage folder or its custom path when switching release directories. Use `docker compose stop` with your old files. Extract the new release into a clean folder, keep your custom `.env` if applicable and keep the original Docker project name and private directory. For an installation with a bundled `centlet.tar`, load the new image first with `docker image load -i centlet.tar`. On Windows, **scripts → Start Centlet.bat** handles this.
+### Switch to Docker updates
 
-Run `docker compose up -d --build --wait --remove-orphans`. This also removes the retired `init`, `migrate` and `worker` containers on an upgrade from the five-service layout. Only use this option when the Compose project is dedicated to Centlet. Check `docker compose ps` for two healthy services.
+Switch once if your Compose file builds `./app`, uses a bundled `centlet:local-…` image or pins a release digest. The default project name and mounts are unchanged.
+
+1. Back up the full installation as described above. Check the project name with `docker compose ls`. Keep the same server, Docker context, operating system account and project name. Preserve any custom `-p`, `CENTLET_KEYS`, `CENTLET_STORAGE` or port settings.
+2. Keep the current folder, `.env`, storage and keys. Save a copy of the old YAML. Replace only `compose.yaml` with [the registry version](https://raw.githubusercontent.com/buildneststudio/Centlet/main/compose.yaml). Carry forward any custom mounts or settings. Run `docker compose config --images` and check for Centlet and PostgreSQL 17.
+3. Follow the update steps below. Verify your account, balances and an existing attachment. If your accounts appear empty, stop and check your project and paths before adding data. Never use `docker compose down -v` to update.
+
+### Update the Docker image
+
+Back up before each upgrade. In the same folder run the following.
+
+```sh
+docker compose pull
+docker compose up -d --wait
+docker compose ps
+```
+
+With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.1.0` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
+
+The first upgrade from database attachments writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. For an upgrade from the old five-service layout, remove retired containers with `--remove-orphans` only if this Compose project is dedicated to Centlet.
+
+For an offline installer with `centlet.tar`, load the bundled image first with `docker image load -i centlet.tar` and run `docker compose up -d --wait`. The Windows launcher loads it automatically. A source installer with `build: ./app` requires `docker compose up -d --build --wait` after replacing the sources.
 
 ## Startup and isolation
 
@@ -184,7 +204,7 @@ For a custom build from Git, commit your intended changes first. Use a clean che
 
 ```sh
 git archive --format=zip --prefix=Centlet/ --output=app/public/Centlet-source.zip HEAD
-docker compose up -d --build --wait
+docker compose -f compose.yaml -f app/compose.build.yaml up -d --build --wait
 ```
 
 The archive is available to anyone who can reach the sign-in page. Download it and verify the contents before opening access. Regenerate it for each new build. For installations without a Git checkout, prepare an equivalent reviewed archive of the matching source and place it at the same path before building.

@@ -4,35 +4,61 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Publish Docker tags for an existing GitHub release (for example v0.1.0)
+        required: true
+        type: string
+
 permissions:
   contents: read
+concurrency:
+  group: centlet-${{ github.event_name }}-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    outputs:
+      revision: ${{ steps.commit.outputs.revision }}
+      version: ${{ steps.commit.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Validate release tag
-        if: github.ref_type == 'tag'
+      - name: Check the source and version
+        id: commit
         shell: bash
+        env:
+          RELEASE: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=$(node -p "require('./app/package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -z "$RELEASE" || "$RELEASE" == "v$version" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+            [[ "$(gh release view "$RELEASE" --json isDraft --jq .isDraft)" == false ]]
+          fi
           node - <<'NODE'
           const assert = require('node:assert/strict');
           const {version} = require('./app/package.json');
           const lock = require('./app/package-lock.json');
-          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version);
           assert.equal(lock.version, version);
           assert.equal(lock.packages[''].version, version);
           NODE
+          # The image carries its corresponding source. Never include ignored local files.
+          [[ -z "$(git ls-files --cached --ignored --exclude-standard)" ]]
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Test installation and accounts
         shell: bash
         run: |
@@ -40,13 +66,107 @@ jobs:
           node --test tests/unit/*.test.cjs
           node scripts/package.cjs source Centlet
           docker compose -f Centlet/compose.yaml config --quiet
-          qa=(docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml)
+          qa=(docker compose -p centlet-capacity -f compose.yaml)
+          # The original v0.1.0 checkout builds from source by default.
+          if [[ -f app/compose.build.yaml ]]; then
+            docker compose config --quiet
+            qa+=(-f app/compose.build.yaml)
+          fi
+          qa+=(-f tests/load/compose.yaml)
           trap '"${qa[@]}" down --volumes' EXIT
           "${qa[@]}" up --build -d --wait --wait-timeout 120
           "${qa[@]}" exec -T --user node web node < tests/integration/accounts.cjs
           "${qa[@]}" exec -T --user node web node < tests/integration/diagnostics.cjs
           "${qa[@]}" restart web
           "${qa[@]}" up -d --wait --wait-timeout 120
+
+  publish:
+    if: github.event.repository.private == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      pinned: ${{ steps.build.outputs.pinned }}
+    env:
+      REVISION: ${{ needs.verify.outputs.revision }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build both architectures, pull back and test the published image
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$REVISION"
+          cp Centlet-source.zip app/public/Centlet-source.zip
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          qa=(docker compose --project-directory "$PWD" -p centlet-pull -f Centlet/compose.yaml -f tests/load/compose.yaml)
+          trap 'docker logout ghcr.io; if [[ -f Centlet/compose.yaml ]]; then "${qa[@]}" down --volumes; fi' EXIT
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.description=Personal finance, budgets, subscriptions and debts. See the Centlet README for Docker Compose setup." \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --metadata-file "$RUNNER_TEMP/meta.json" -t "$image:sha-$REVISION" ./app
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
+          pinned="$image@$digest"
+          docker buildx imagetools inspect "$pinned" --raw | jq -e '
+            [.manifests[].platform | select(.os == "linux") | .architecture] | contains(["amd64","arm64"])'
+          node scripts/package.cjs "$pinned" Centlet
+          "${qa[@]}" pull web
+          "${qa[@]}" up -d --wait --wait-timeout 120
+          test "$("${qa[@]}" exec -T --user node web sha256sum public/Centlet-source.zip | cut -d' ' -f1)" = "$(sha256sum Centlet-source.zip | cut -d' ' -f1)"
+          "${qa[@]}" exec -T --user node web node < tests/integration/accounts.cjs
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            # An older run (including a manual rerun) must never roll latest back.
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            if [[ "$head" != "$REVISION" ]]; then
+              echo "A newer push is on main. Skipping latest."
+              exit 0
+            fi
+            docker buildx imagetools create -t "$image:latest" "$pinned"
+          else
+            docker buildx imagetools create -t "$image:v$VERSION" -t "$image:$VERSION" "$pinned"
+          fi
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private == false
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare a pinned installer and source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED: ${{ needs.publish.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$GITHUB_SHA"
+          node scripts/package.cjs "$PINNED" Centlet
+          zip -qr Centlet.zip Centlet
+          cp Centlet/compose.yaml .
+          sha256sum Centlet.zip Centlet-source.zip compose.yaml .env.example > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip compose.yaml .env.example SHA256SUMS
 
   private-installer:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private == true
@@ -56,10 +176,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           package-manager-cache: false
@@ -84,43 +204,3 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
             --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip SHA256SUMS
-
-  package:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.visibility == 'public'
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      packages: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-      - name: Publish image and prepare a draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          # Bundle the reviewed release commit, never files from a running installation.
-          git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$GITHUB_SHA"
-          cp Centlet-source.zip app/public/Centlet-source.zip
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io' EXIT
-          docker buildx build --platform linux/amd64,linux/arm64 --push \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
-            --metadata-file "$RUNNER_TEMP/meta.json" -t "$image:$GITHUB_REF_NAME" ./app
-          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
-          node scripts/package.cjs "$image@$digest" Centlet
-          docker compose -f Centlet/compose.yaml config --quiet
-          zip -qr Centlet.zip Centlet
-          cp Centlet/compose.yaml .
-          sha256sum Centlet.zip Centlet-source.zip compose.yaml > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
-            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip compose.yaml SHA256SUMS

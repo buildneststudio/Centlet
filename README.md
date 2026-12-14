@@ -2,7 +2,7 @@
 
 Centlet is a personal finance app you can run on your own server. Track expenses, income, subscriptions and debts, set monthly budgets and compare reports. Each person signs in to a private account.
 
-[Quick start](#quick-start) · [Server setup](#server-setup) · [Using Centlet](docs/using-centlet.md) · [Backups](#back-up-your-installation) · [Troubleshooting](docs/self-hosting.md#troubleshooting)
+[Quick start](#quick-start) · [Update](#update-centlet) · [Server setup](#server-setup) · [Using Centlet](docs/using-centlet.md) · [Backups](#back-up-your-installation) · [Feedback](#feedback)
 
 ## Quick start
 
@@ -12,26 +12,33 @@ To try Centlet on your computer, you only need Docker. Compose starts the app an
 
 ### 1. Get the files
 
-Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/) with Linux containers, or use Docker Engine with the Compose plugin on Linux. On GitHub, choose **Code → Download ZIP** or download **Centlet.zip** from a release when available. Extract the ZIP and open the folder containing `compose.yaml`.
+Start [Docker Desktop](https://www.docker.com/products/docker-desktop/) with Linux containers, or use Docker Engine with the Compose plugin on Linux. The Docker image supports x86-64 and ARM64.
+
+For a **new installation**, save these two files in an empty Centlet folder.
+
+1. Download [compose.yaml](https://raw.githubusercontent.com/buildneststudio/Centlet/main/compose.yaml) and keep its name.
+2. Download [.env.example](https://raw.githubusercontent.com/buildneststudio/Centlet/main/.env.example) and save it as `.env`. Leave it unchanged for local testing.
+
+If you downloaded a release ZIP instead, extract it and use the Compose file inside. Its image stays on that release. The two files above follow tested updates on `main`.
 
 ### 2. Start Centlet
 
 <!-- local-image -->
 
-**Windows** — Open `scripts` and double-click **Start Centlet.bat**. Wait for the browser to open.
-
-**macOS, Linux or PowerShell** — Run this command in the folder containing `compose.yaml`.
+Open a terminal in the folder containing `compose.yaml` and run this command.
 
 ```sh
-docker compose up -d --build --wait
+docker compose up -d --wait
 ```
+
+On Windows, if your download includes the `scripts` folder, you can double-click **Start Centlet.bat** there instead.
 
 Open **[http://localhost:4175](http://localhost:4175/)** on the same computer. The first start may take a few minutes.
 
 ### 3. Create a test account
 
 1. Choose **Sign up**, enter a new test address such as `alex@example.test` and select **Continue**. Only new addresses receive a sign-up code. If you already have an account, choose **Sign in** beside **Already registered?** to keep your email and enter your password.
-2. Open **scripts → Centlet Test Inbox.bat** on Windows, or run the following command in your terminal.
+2. Run the following command in your terminal, or open **scripts → Centlet Test Inbox.bat** if included in your download.
 
    ```sh
    docker compose exec -T --user node web node server/inbox.js
@@ -44,6 +51,23 @@ Open **[http://localhost:4175](http://localhost:4175/)** on the same computer. T
 Anyone with Docker access can read the test inbox. Keep this installation private.
 
 To stop Centlet, run `docker compose stop` or open **scripts → Stop Centlet.bat**. Repeat step 2 to start it again. Your records stay in place.
+
+## Update Centlet
+
+[Back up first](#back-up-your-installation). For an older source install or a bundled ZIP, follow the [one-time switch](docs/self-hosting.md#switch-to-docker-updates) before your first pull.
+
+In the same folder, on the same Docker host, run the following after a successful [build](https://github.com/buildneststudio/Centlet/actions/workflows/release.yml).
+
+```sh
+docker compose pull
+docker compose up -d --wait
+```
+
+Keep your existing `.env`, storage, private keys and database volume. To stay on a specific release, set `CENTLET_VERSION=0.1.0` in `.env` before pulling. Remove the setting to follow `latest` again. Check the [upgrade guide](docs/self-hosting.md#backups-and-updates) before changing versions.
+
+## Feedback
+
+[Report a bug or suggest a feature](https://github.com/buildneststudio/Centlet/issues/new). For bugs, include your Centlet version, operating system, steps to reproduce and what you expected. Issues are public. Use sample data and leave out real transactions, contact details, diagnostic archives, keys, codes and `.env` files.
 
 ## Server setup
 
@@ -74,7 +98,7 @@ Keep `.env` private. Docker administrators can inspect its credentials. Never sh
 
 For your own account, choose **Settings → Backup & restore → New backup**, then **Download**. Enable **Include attachments** before downloading if you need a copy of the files.
 
-For a full installation, run **scripts → Backup Centlet.bat** on Windows or `sh scripts/backup.sh` on macOS or Linux. This saves a PostgreSQL dump. Save the other three items separately.
+For a full installation, run **scripts → Backup Centlet.bat** on Windows or `sh scripts/backup.sh` on macOS or Linux. If you started with two files, download [the Windows script](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/Backup%20Centlet.bat) or [the shell script](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/backup.sh) into a `scripts` subfolder first. This saves a PostgreSQL dump. Save the other three items separately.
 
 | What to keep | Default location |
 | --- | --- |
@@ -103,6 +127,7 @@ Release images include a **Source code** download on the sign-in screen and in S
 | `docs/` | App, server, diagnostics, testing and release guides |
 | `tests/` | [Unit, integration, browser and load tests](docs/testing.md) |
 | `compose.yaml` | Docker services and storage |
+| `app/compose.build.yaml` | Optional override for local development |
 | `.env.example` | Blank settings template |
 
-See [Publishing a release](docs/releases.md) for the repository checklist and installer builds.
+To run local source changes, use `docker compose -f compose.yaml -f app/compose.build.yaml up -d --build --wait`. Use a separate test project for development. See [Testing](docs/testing.md) and [Publishing a release](docs/releases.md).

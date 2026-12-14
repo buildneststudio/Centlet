@@ -9,8 +9,9 @@ if(!out||!image||!fromSource&&! /^(?:ghcr\.io\/[a-z0-9._-]+\/[a-z0-9._-]+@sha256
   throw Error('Specify source, a Centlet image digest or a local image tag and a new output directory.');
 }
 const source=fs.readFileSync(path.join(root,'compose.yaml'),'utf8');
-const compose=fromSource?source:source.replace(/^    build: \.\/app\r?$/m,'    image: '+image);
-if(!fromSource&&(compose===source||/^\s*build:/m.test(compose)))throw Error('Unexpected Compose template');
+const registry='    image: ghcr.io/buildneststudio/centlet:${CENTLET_VERSION:-latest}';
+if(source.split(registry).length!==2||/^\s*build:/m.test(source))throw Error('Unexpected Compose template');
+const compose=source.replace(registry,fromSource?'    build: ./app':'    image: '+image);
 // Never package the operator's .env. Refuse customized templates containing credentials.
 const template=fs.readFileSync(path.join(root,'.env.example'),'utf8');
 for(const line of template.split(/\r?\n/)){

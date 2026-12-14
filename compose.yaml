@@ -2,7 +2,7 @@
 name: centlet-cloud
 services:
   web:
-    build: ./app
+    image: ghcr.io/buildneststudio/centlet:${CENTLET_VERSION:-latest}
     restart: unless-stopped
     # The host service (cloudflared) reaches this port locally. Never publish it on the LAN.
     ports: ["127.0.0.1:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}"]

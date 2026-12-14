@@ -1,6 +1,14 @@
 # Publishing a release
 
-The default `compose.yaml` works from a source checkout. Release installers use a prebuilt image. Both paths use the same database, private directory and services.
+The root `compose.yaml` uses the published Docker image. Release installers use a fixed version. For local development, add `-f compose.yaml -f app/compose.build.yaml` to the Compose command. All three paths share the same storage layout.
+
+## Docker updates
+
+On a public repository, each push to `main` runs tests and builds a Linux image for AMD64 and ARM64. A pull request only runs the checks. The workflow uses its own short-lived token for GitHub Container Registry. Never put a registry token in Centlet’s `.env`.
+
+The workflow pulls the new image by digest, starts it with a disposable database, verifies the bundled source and exercises accounts. Only a successful run for the current head of `main` moves `ghcr.io/buildneststudio/centlet:latest`. Each build also has a `sha-<full commit ID>` tag. A local commit needs to be pushed to GitHub to trigger a build.
+
+For the first publication, check package visibility in GitHub Packages. Use a signed-out client to verify both [setup files](../README.md#quick-start) and `docker compose pull`. A public repository can have a private package. Review configuration and storage compatibility before merging future changes. Users update their own installations with [two commands](../README.md#update-centlet).
 
 ## Before sharing the source
 
@@ -21,7 +29,7 @@ For a private repository, **Centlet.zip** contains the Linux AMD64 image, Compos
 
 ### Public distribution
 
-For a public repository, the workflow publishes AMD64 and ARM64 images to GitHub Container Registry. The generated Compose file references the exact image digest. Verify package visibility in GitHub Packages and test an anonymous download on a clean machine. A public repository can have a private package.
+For a public repository, a tag such as `v0.1.0` publishes both `0.1.0` and `v0.1.0` for the tagged commit and prepares a draft with a Compose file pinned by digest. To publish Docker images for an existing GitHub release, use **Actions → Check and release Centlet → Run workflow** on `main` and enter its existing tag. This leaves `latest` and the existing GitHub release unchanged.
 
 Share **Centlet.zip** with Windows users. Terminal users can download just **compose.yaml** and run `docker compose up -d --wait` with a recent Docker Compose plugin. On macOS and Linux the local inbox command is `docker compose exec -T --user node web node server/inbox.js`.
 
