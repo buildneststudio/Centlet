@@ -18,8 +18,9 @@
 
 <p align="center">
   <a href="https://github.com/buildneststudio/Centlet/releases/latest/download/Centlet-Docker.zip"><strong>Download Docker files</strong></a> &nbsp;·&nbsp;
-  <a href="#quick-start">Install &amp; update</a> &nbsp;·&nbsp;
-  <a href="docs/using-centlet.md">User guide</a> &nbsp;·&nbsp;
+  <a href="#features">Features</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Install&nbsp;&amp;&nbsp;update</a> &nbsp;·&nbsp;
+  <a href="docs/using-centlet.md">User&nbsp;guide</a> &nbsp;·&nbsp;
   <a href="https://github.com/buildneststudio/Centlet/issues/new">Feedback</a>
 </p>
 
@@ -42,6 +43,40 @@ Select a screenshot to view it at full size.
 | [![Spending over twelve months](docs/screenshots/spending.jpg)](docs/screenshots/spending.jpg) | [![Monthly budget and spending by category](docs/screenshots/budget.jpg)](docs/screenshots/budget.jpg) |
 | **Debt payments** | **Cash flow** |
 | [![Debt balances and installment progress](docs/screenshots/debts.jpg)](docs/screenshots/debts.jpg) | [![Cash flow from income to spending and savings](docs/screenshots/flow.jpg)](docs/screenshots/flow.jpg) |
+
+</details>
+
+## Features
+
+[<img src="docs/icons/entries.svg" width="26" align="absmiddle" alt="Entry guide">](docs/using-centlet.md#record-entries-and-debts "Entry guide") &nbsp;**Expenses & income** · Add notes and categories. Attach images or PDFs.
+
+[<img src="docs/icons/budgets.svg" width="26" align="absmiddle" alt="Budget guide">](docs/using-centlet.md#use-monthly-budgets "Budget guide") &nbsp;**Budgets** · Set a monthly total, category limits or both.
+
+[<img src="docs/icons/subscriptions.svg" width="26" align="absmiddle" alt="Subscription price history">](docs/using-centlet.md#explore-reports "Subscription price history") &nbsp;**Subscriptions** · See price changes and upcoming renewals.
+
+[<img src="docs/icons/debts.svg" width="26" align="absmiddle" alt="Repayment guide">](docs/using-centlet.md#record-entries-and-debts "Repayment guide") &nbsp;**Debts** · Track what you owe and what others owe you.
+
+[<img src="docs/icons/reports.svg" width="26" align="absmiddle" alt="Report guide">](docs/using-centlet.md#explore-reports "Report guide") &nbsp;**Reports** · Compare monthly spending, income and cash flow.
+
+[<img src="docs/icons/reminders.svg" width="26" align="absmiddle" alt="Reminder setup">](docs/self-hosting.md#mail-and-reminders "Reminder setup") &nbsp;**Reminders** · Choose in-app, browser, email or Telegram alerts.
+
+[<img src="docs/icons/accounts.svg" width="26" align="absmiddle" alt="Account settings">](docs/self-hosting.md#accounts-and-app-lock "Account settings") &nbsp;**Private accounts** · Keep records separate. Add two-factor sign-in.
+
+[<img src="docs/icons/backups.svg" width="26" align="absmiddle" alt="Backup and restore guide">](docs/self-hosting.md#backups-and-updates "Backup and restore guide") &nbsp;**Backups** · Schedule backups and include receipts in ZIP downloads.
+
+<details>
+<summary><strong>More features and settings</strong></summary>
+
+- **Dashboard** · See recent activity, upcoming bills and how much income you have left.
+- **Search and filters** · Search notes, filter by category or browse months by activity type.
+- **Personalization** · Choose category icons, a time zone and [one of 165 currencies](docs/self-hosting.md#account-currency). When switching currencies, keep your amounts or apply your own exchange rate.
+- **Flexible budgets** · Change a limit for [one month or future months](docs/using-centlet.md#use-monthly-budgets). Track what you’ve spent and what’s left in each category.
+- **Payment history** · Review automatic renewals and change a plan’s price without altering past charges. Partial payments and fixed installments update your debt balance and monthly totals.
+- **Reports** · Compare past and projected subscription payments, see category trends and follow your income through the cash flow diagram. Choose [rolling periods, calendar years or custom dates](docs/using-centlet.md#explore-reports).
+- **Mobile** · [Install Centlet on iOS or Android](docs/using-centlet.md#add-centlet-to-your-phone). Choose light, dark or system mode.
+- **Account security** · Set up an authenticator, save recovery codes, end other sessions or [lock this device with a PIN](docs/self-hosting.md#accounts-and-app-lock).
+- **Backup and restore** · Save copies hourly, daily or weekly. [Restore your account](docs/self-hosting.md#backups-and-updates) from a saved copy or an uploaded ZIP.
+- **Self-hosting** · Run Centlet with PostgreSQL in Docker Compose. Configure [email and Telegram](docs/self-hosting.md#mail-and-reminders), choose a [storage folder](docs/self-hosting.md#storage-folder) and [download your own logs](docs/diagnostics.md).
 
 </details>
 
