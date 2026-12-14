@@ -19,6 +19,7 @@ function pack(t,mode){
   assert.equal(read(out,'.env.example'),read(root,'.env.example'));
   assert.equal(read(out,'LICENSE'),read(root,'LICENSE'));
   assert.match(read(out,'README.md'),/AGPL-3\.0-only/);
+  assert.doesNotMatch(read(out,'README.md'),/start-command|screenshots\/|demo\.centlet\.pro/);
   for(const file of ['storage','backups','tests','.github','.git','node_modules']){
     assert.equal(fs.existsSync(path.join(out,file)),false,file);
   }
@@ -58,6 +59,7 @@ test('two-file installation follows the registry while keeping existing volumes 
 
 test('source installer has the server, schema, web manifest and mobile icons',t=>{
   const out=pack(t,'source');
+  assert.match(read(out,'README.md'),/docker compose up -d --build --wait/);
   assert.equal(read(out,'.env'),read(root,'.env.example'));
   assert.match(read(out,'compose.yaml'),/build: \.\/app/);
   assert.doesNotMatch(read(out,'compose.yaml'),/ghcr\.io|CENTLET_VERSION/);
@@ -74,10 +76,17 @@ test('source installer has the server, schema, web manifest and mobile icons',t=
 test('image installer pins the digest and excludes local settings and sources',t=>{
   const image='ghcr.io/example/centlet@sha256:'+'a'.repeat(64);
   const out=pack(t,image);
+  assert.match(read(out,'README.md'),/docker compose up -d --wait/);
+  assert.doesNotMatch(read(out,'README.md'),/centlet\.tar|--build/);
   assert.ok(read(out,'compose.yaml').includes('image: '+image));
   assert.doesNotMatch(read(out,'compose.yaml'),/^\s*build:/m);
   assert.doesNotMatch(read(out,'compose.yaml'),/CENTLET_VERSION/);
   for(const file of ['app','.env'])assert.equal(fs.existsSync(path.join(out,file)),false);
+});
+
+test('bundled installer loads its local image before starting',t=>{
+  const out=pack(t,'centlet:local-0123456789ab');
+  assert.match(read(out,'README.md'),/docker image load -i centlet\.tar\r?\ndocker compose up -d --wait/);
 });
 
 test('packaging rejects private settings in the shared template before copying',t=>{

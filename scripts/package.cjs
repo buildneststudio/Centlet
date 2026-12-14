@@ -50,10 +50,10 @@ for(const name of ['LICENSE','.env.example','scripts/Start Centlet.bat','scripts
   'docs/self-hosting.md','docs/diagnostics.md','docs/using-centlet.md']){
   fs.copyFileSync(path.join(root,name),path.join(out,name));
 }
-const guide=fs.readFileSync(path.join(root,'README.md'),'utf8');
-const intro=guide.split('## Project layout')[0];
-if(intro===guide)throw Error('Missing installer boundary in README');
-fs.writeFileSync(path.join(out,'README.md'),intro.replace(/<!-- local-image -->/g,
-  image.startsWith('centlet:')?'This package includes the Linux x86-64 image. On Windows the launcher loads it for you. In a terminal, run `docker image load -i centlet.tar` once before starting.':''));
+// Keep the installer self-contained, even when the GitHub page changes.
+const guide=fs.readFileSync(path.join(__dirname,'installer.md.in'),'utf8');
+const start=fromSource?'docker compose up -d --build --wait':'docker compose up -d --wait';
+const load=image.startsWith('centlet:')?'docker image load -i centlet.tar\n':'';
+fs.writeFileSync(path.join(out,'README.md'),guide.replace('<!-- start-command -->',load+start));
 const manual=path.join(out,'docs/self-hosting.md');
 fs.writeFileSync(manual,fs.readFileSync(manual,'utf8').replace(' · [Run isolated tests](testing.md)',''));

@@ -163,10 +163,15 @@ jobs:
           git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$GITHUB_SHA"
           node scripts/package.cjs "$PINNED" Centlet
           zip -qr Centlet.zip Centlet
+          # The README download follows latest. Only use the validated blank template.
+          setup=$(mktemp -d)
+          cp .env.example "$setup/.env"
+          zip -jq Centlet-Docker.zip compose.yaml "$setup/.env"
+          test "$(unzip -Z1 Centlet-Docker.zip | sort)" = "$(printf '%s\n' .env compose.yaml | sort)"
           cp Centlet/compose.yaml .
-          sha256sum Centlet.zip Centlet-source.zip compose.yaml .env.example > SHA256SUMS
+          sha256sum Centlet.zip Centlet-source.zip Centlet-Docker.zip compose.yaml .env.example > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
-            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip compose.yaml .env.example SHA256SUMS
+            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip Centlet-Docker.zip compose.yaml .env.example SHA256SUMS
 
   private-installer:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private == true

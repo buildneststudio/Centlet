@@ -8,7 +8,7 @@ On a public repository, each push to `main` runs tests and builds a Linux image 
 
 The workflow pulls the new image by digest, starts it with a disposable database, verifies the bundled source and exercises accounts. Only a successful run for the current head of `main` moves `ghcr.io/buildneststudio/centlet:latest`. Each build also has a `sha-<full commit ID>` tag. A local commit needs to be pushed to GitHub to trigger a build.
 
-For the first publication, check package visibility in GitHub Packages. Use a signed-out client to verify both [setup files](../README.md#quick-start) and `docker compose pull`. A public repository can have a private package. Review configuration and storage compatibility before merging future changes. Users update their own installations with [two commands](../README.md#update-centlet).
+For the first publication, check package visibility in GitHub Packages. Use a signed-out client to verify both [setup files](../README.md#quick-start) and `docker compose pull`. A public repository can have a private package. Review configuration and storage compatibility before merging future changes.
 
 ## Before sharing the source
 
@@ -21,7 +21,7 @@ For the first publication, check package visibility in GitHub Packages. Use a si
 1. Push the reviewed source to GitHub, including `.github/workflows/release.yml`. With Actions enabled, pull requests and pushes to `main` run the checks.
 2. Set the same version in `app/package.json` and the root entries of `app/package-lock.json`. From a reviewed commit, push the matching tag, such as `v0.1.0`. The workflow uses GitHub’s temporary token. Keep personal tokens and Centlet credentials out of the repository.
 3. Check the **Check and release Centlet** run. It tests startup and account isolation, creates `Centlet-source.zip` from the tagged commit and prepares a draft GitHub release.
-4. Review both ZIPs and `SHA256SUMS` before publishing the draft. Check that **Source code** in the app downloads the same archive as `Centlet-source.zip` in the release.
+4. Review the ZIPs and `SHA256SUMS` before publishing the draft. Check that **Source code** in the app downloads the same archive as `Centlet-source.zip` in the release.
 
 ### Private testing
 
@@ -31,7 +31,7 @@ For a private repository, **Centlet.zip** contains the Linux AMD64 image, Compos
 
 For a public repository, a tag such as `v0.1.0` publishes both `0.1.0` and `v0.1.0` for the tagged commit and prepares a draft with a Compose file pinned by digest. To publish Docker images for an existing GitHub release, use **Actions → Check and release Centlet → Run workflow** on `main` and enter its existing tag. This leaves `latest` and the existing GitHub release unchanged.
 
-Share **Centlet.zip** with Windows users. Terminal users can download just **compose.yaml** and run `docker compose up -d --wait` with a recent Docker Compose plugin. On macOS and Linux the local inbox command is `docker compose exec -T --user node web node server/inbox.js`.
+The README links to **Centlet-Docker.zip** on the latest public release. It contains the registry `compose.yaml` tracking `latest` and a blank `.env` copied from the validated `.env.example`. Verify that both files are present. **Centlet.zip** includes the scripts and uses the fixed release image.
 
 A published package does not make a running installation public. The default listener remains on localhost. Follow the [hosting guide](self-hosting.md) before allowing real sign-ups.
 

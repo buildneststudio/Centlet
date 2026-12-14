@@ -1,0 +1,31 @@
+# Centlet
+
+Track expenses, income, subscriptions and debts on your own server. This installer includes a Compose file and scripts for starting Centlet.
+
+## Quick start
+
+1. Start Docker Desktop with Linux containers, or Docker Engine with Compose on Linux.
+2. Extract the installer into an empty folder. For an existing installation, [back up and follow the update guide](docs/self-hosting.md#backups-and-updates) first. For real accounts, complete [server setup](#server-setup) before signing up.
+3. On Windows, open **scripts → Start Centlet.bat**. In a terminal, open the folder containing `compose.yaml` and run the following.
+
+```sh
+<!-- start-command -->
+```
+
+Open [Centlet](http://localhost:4175/) and choose **Sign up**. With the local defaults, enter a test address such as `alex@example.test` and get the verification code from **scripts → Centlet Test Inbox.bat** or run this command.
+
+```sh
+docker compose exec -T --user node web node server/inbox.js
+```
+
+Enter your code within ten minutes, then choose your username and password. Set up an authenticator and save the recovery codes, or select **Skip for now**. Choose your currency, time zone and appearance, then select **Open Centlet**.
+
+Keep test mode local. Anyone with Docker access can read the test inbox. To stop the app, run `docker compose stop` or open **scripts → Stop Centlet.bat**.
+
+## Server setup
+
+On a fresh installation, copy [`.env.example`](.env.example) to `.env` if needed. [Configure email](docs/self-hosting.md#email) before the first sign-up. Keep the settings file private.
+
+[Using Centlet](docs/using-centlet.md) · [Backups and updates](docs/self-hosting.md#backups-and-updates) · [Docker updates](docs/self-hosting.md#switch-to-docker-updates) · [Troubleshooting](docs/self-hosting.md#troubleshooting)
+
+Copyright © 2026 Centlet contributors · [AGPL-3.0-only](LICENSE)

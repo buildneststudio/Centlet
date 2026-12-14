@@ -65,6 +65,8 @@ Deleted attachments remain available for saved backups that reference them. Unre
 
 **For a full installation**, keep the PostgreSQL database, storage folder, private folder and a protected copy of your server's `.env`. The master key in `app/master` inside the private folder is needed to read encrypted records. Docker stores the database outside the project folder in `centlet-cloud_dbdata`. A source ZIP or account export alone cannot restore the installation.
 
+If you started with the two Docker files, create a `scripts` subfolder alongside `compose.yaml`. Save [Backup Centlet.bat](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/Backup%20Centlet.bat) on Windows or [backup.sh](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/backup.sh) on Linux and macOS in that subfolder.
+
 1. Leave the database running. On Windows, double-click **scripts → Backup Centlet.bat**. On Linux or macOS, run `sh scripts/backup.sh` from the project directory.
 2. Look for the success message. The launcher runs [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) in custom format, then checks that `pg_restore` can read the archive. Each run creates a timestamped directory under `~/.centlet/backups` with a `database.dump` file. On Windows, open `%USERPROFILE%\.centlet\backups`. To choose a different location, set `CENTLET_BACKUP_DIR` in the shell before running the script. A `.partial` file means the backup is incomplete.
 3. Protect the dump as sensitive data. Save the private folder separately, preserve permissions and record your Centlet version. Keep a copy off the host. The dump contains accounts, file references, authentication records and sessions. Store a matching copy of the storage folder and the original keys separately. Pause writes during the backup.
@@ -125,9 +127,19 @@ For an offline installer with `centlet.tar`, load the bundled image first with `
 
 ## Mail and reminders
 
-Follow [Server setup](../README.md#server-setup) on the computer running Centlet. Docker Compose reads `.env` next to `compose.yaml`. After changes, use `docker compose up -d --build --wait`. A plain restart reuses the old environment. Shell variables, even empty ones, can override the file.
+Docker Compose reads `.env` next to `compose.yaml`. After changes, use `docker compose up -d --wait`. A plain restart reuses the old environment. Shell variables, even empty ones, can override the file.
 
 ### Email
+
+Before anyone signs up, enter your SMTP settings in `.env` and save the file. Replace the example values with those from your email provider.
+
+```dotenv
+SMTP_HOST=smtp.example.com
+SMTP_PORT=465
+SMTP_USER=mail@example.com
+SMTP_PASSWORD='your-app-password'
+SMTP_FROM=
+```
 
 - Fill in `SMTP_HOST`, `SMTP_PORT` (465 or 587), `SMTP_USER` and `SMTP_PASSWORD`. If your SMTP username is not an email address, also supply `SMTP_FROM` as a plain address your provider allows. Use single quotes around passwords to preserve dollar signs and spaces.
 - Run `docker compose exec -T --user node web node server/configure.js` for the active email and routing modes. Add `--verify` to test the TLS connection and SMTP login. Verification sends no email. Test delivery by signing up with a mailbox you control before inviting anyone.
