@@ -1,0 +1,58 @@
+# Keep the original project name so upgrades reuse the existing database and keys.
+name: centlet-cloud
+services:
+  web:
+    build: ./app
+    restart: unless-stopped
+    # The host service (cloudflared) reaches this port locally. Never publish it on the LAN.
+    ports: ["127.0.0.1:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}"]
+    environment:
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-465}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      TELEGRAM_ACCOUNT_EMAIL: "${TELEGRAM_ACCOUNT_EMAIL:-}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      SITE: "${CENTLET_PUBLIC_ORIGIN:-http://localhost:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}}"
+      CENTLET_TUNNEL_ORIGIN: "${CENTLET_TUNNEL_ORIGIN:-}"
+      CENTLET_LISTEN_PORT: "${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}"
+      CENTLET_TRUSTED_PROXY: "${CENTLET_TRUSTED_PROXY:-}"
+      CENTLET_LOG_LEVEL: "${CENTLET_LOG_LEVEL:-info}"
+      CENTLET_LOG_RETENTION_DAYS: "${CENTLET_LOG_RETENTION_DAYS:-30}"
+      CENTLET_LOG_COMPRESSION_ENABLED: "${CENTLET_LOG_COMPRESSION_ENABLED:-true}"
+      CENTLET_LOG_COMPRESSION_AFTER_DAYS: "${CENTLET_LOG_COMPRESSION_AFTER_DAYS:-7}"
+      CENTLET_LOG_MAX_FILE_SIZE_MB: "${CENTLET_LOG_MAX_FILE_SIZE_MB:-20}"
+      CENTLET_LOG_MAX_TOTAL_SIZE_MB: "${CENTLET_LOG_MAX_TOTAL_SIZE_MB:-500}"
+      CENTLET_LOG_ADMIN_ID: "${CENTLET_LOG_ADMIN_ID:-}"
+    volumes:
+      - ${CENTLET_KEYS:-~/.centlet/${COMPOSE_PROJECT_NAME}}:/provision/data
+      - ${CENTLET_KEYS:-~/.centlet/${COMPOSE_PROJECT_NAME}}/app:/keys:ro
+      - ${CENTLET_STORAGE:-./storage}:/storage
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
+    tmpfs: ["/tmp:noexec,nosuid,size=16m"]
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: centlet
+      POSTGRES_PASSWORD_FILE: /admin/password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - ${CENTLET_KEYS:-~/.centlet/${COMPOSE_PROJECT_NAME}}/admin:/admin:ro
+      - dbdata:/var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until [ -s /admin/password ]; do sleep 1; done
+        exec docker-entrypoint.sh postgres -c log_min_error_statement=panic -c log_parameter_max_length_on_error=0
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "centlet"]
+      interval: 5s
+      retries: 18
+volumes:
+  dbdata:

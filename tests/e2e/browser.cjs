@@ -1,0 +1,707 @@
+'use strict';
+// Playwright local browser checks. Never print request bodies, credentials or cookies.
+const {chromium}=require('playwright');
+const {randomBytes}=require('node:crypto'),{execFileSync}=require('node:child_process');
+const project='centlet-check',site='http://localhost:4195/';
+const run=randomBytes(4).toString('hex');
+const profiles=['Amber','Basil','Coral'].map((name,i)=>({
+  name,email:'demo.'+name.toLowerCase()+'.'+run+'@example.test',
+  pass:randomBytes(18).toString('hex')+'Aa_7',currency:['SAR','USD','EUR'][i],
+  desc:["Amber's <gift> & savings",'Basil bakery','Coral pharmacy'][i],price:['21.81','32.25','43.19'][i]
+}));
+let issues=[],logged=0,external=0,responses=0,checked=0;
+const sensitive=profiles.flatMap(a=>[a.pass,a.email,a.desc]);
+function assert(ok,label){if(!ok)throw Object.assign(Error(),{safe:label});checked++;}
+const codeFor=email=>execFileSync('docker',['compose','-f','compose.yaml','-p',project,'exec','-T','--user','node','web','node','server/inbox.js','--test',email],{encoding:'utf8',windowsHide:true}).trim();
+const get=(p,s)=>p.locator(s).last(),click=(p,s)=>get(p,s).click(),fill=(p,k,v)=>get(p,'[name="'+k+'"]').fill(v);
+const submit=p=>click(p,'form [type=submit]'),text=(p,s)=>p.getByText(s,{exact:true}).last().waitFor();
+const pause=n=>new Promise(r=>setTimeout(r,n));
+const ready=async p=>{await p.waitForSelector('.topbar');await p.waitForSelector('#splash',{state:'detached'});};
+const emptyBrowser=async p=>{
+  const clean=await p.evaluate(async()=>!document.cookie&&!localStorage.length&&!sessionStorage.length&&!(await indexedDB.databases()).length&&!(await caches.keys()).length);
+  assert(clean,'client storage');
+  const cookies=await p.context().cookies();
+  assert(cookies.length===1&&cookies.every(x=>x.httpOnly&&x.secure&&x.sameSite==='Strict'&&x.path==='/cloud-api/'),'cookie scope');
+};
+async function open(context){
+  const p=await context.newPage();p.setDefaultTimeout(12000);
+  await p.addInitScript(()=>{
+    window.sawDarkTheme=false;
+    new MutationObserver(changes=>{
+      if(document.documentElement.dataset.theme==='dark'||changes.some(c=>c.oldValue==='dark'))window.sawDarkTheme=true;
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['data-theme'],attributeOldValue:true});
+  });
+  p.on('console',e=>{if(sensitive.some(v=>e.text().includes(v)))logged++;});
+  p.on('pageerror',e=>issues.push(e.name));
+  p.on('dialog',async d=>{issues.push('browser '+d.type());await d.dismiss();});
+  p.on('request',r=>{
+    if(!r.url().startsWith(site)&&!r.url().startsWith('data:')&&!r.url().startsWith('blob:'))external++;
+    if(sensitive.some(v=>r.url().includes(v)))issues.push('address');
+  });
+  p.on('response',async r=>{
+    if(!r.url().startsWith(site+'cloud-api/'))return;
+    responses++;
+    if(!r.headers()['cache-control']?.includes('no-store'))issues.push('cache');
+    if(!r.url().endsWith('/state')||r.status()!==200)return;
+    try{
+      const payload=await r.json();
+      if(Object.keys(payload).some(k=>['pass','hash','pin','secret','token','recovery','factor','password','last_step'].includes(k)))issues.push('state fields');
+    }catch{}
+  });
+  return p;
+}
+async function requestSignup(p,a){
+  await click(p,'[data-go=signup]');
+  await text(p,'Create your account');await fill(p,'email',a.email);await submit(p);
+  await text(p,'Verify your email');
+  assert(await get(p,'.verify-form [name=code]').isVisible()&&await get(p,'.gate-return [data-go=login]').isVisible(),'verification and sign-in switch');
+  assert(!await p.locator('[name=password]').count()&&await p.locator('.gate-panel form').count()===1,'one form at a time');
+  assert(await get(p,'.gate-address bdi').textContent()===a.email,'verification address');
+}
+async function signInInstead(p,a){
+  await click(p,'.gate-return [data-go=login]');
+  await text(p,'Welcome back');
+  assert(await get(p,'[name=email]').inputValue()===a.email,'login keeps email');
+  assert(await get(p,'[name=password]').evaluate(el=>el===document.activeElement&&el.type==='password'&&!el.value),'empty masked password focused');
+  assert(!await p.locator('[name=code]').count(),'discard previous verification form');
+}
+async function checkWelcome(p){
+  const wide=p.viewportSize().width>900;
+  await p.waitForSelector('#welcome-stage.ready');
+  await p.waitForSelector('#splash',{state:'detached'});
+  assert(await p.locator('.tour img').evaluateAll(images=>images.length===4&&images.every(img=>img.naturalWidth>=1024&&img.src.startsWith(location.origin+'/assets/'))),'local high-resolution illustrations');
+  const [art,card]=await Promise.all(['.tour','.gate-panel'].map(s=>p.locator(s).boundingBox()));
+  assert(wide?art.x+art.width<=card.x:art.y+art.height<=card.y,'welcome columns or stack');
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'welcome fits viewport');
+  await click(p,'#tour-play');
+  assert(await get(p,'#tour-play').getAttribute('aria-label')==='Play tour','pause tour');
+  await click(p,'[data-slide="1"]');
+  await p.keyboard.press('ArrowRight');
+  assert(await get(p,'#welcome-stage').getAttribute('data-scene')==='2','tour keyboard');
+  await click(p,'#tour-play');
+  await fill(p,'password','temporary');
+  assert(await p.locator('.gate-welcome.paused').count()===1,'tour pauses during input');
+  await click(p,'.gate-secret button');
+  assert(await get(p,'[name=password]').getAttribute('type')==='text','explicit password visibility');
+  await click(p,'[data-go=signup]');
+  assert(!await p.locator('[name=password]').count(),'switching screens removes previous password');
+  assert(await get(p,'#welcome-stage').getAttribute('data-scene')==='2','tour survives tab switch');
+  await click(p,'[data-go=login]');
+}
+async function checkCompactWelcome(browser){
+  const context=await browser.newContext({viewport:{width:320,height:660},reducedMotion:'reduce'});
+  const p=await open(context);
+  await p.goto(site);
+  await p.waitForSelector('#welcome-stage.ready');
+  assert(await get(p,'#tour-play').getAttribute('aria-label')==='Play tour','reduced motion starts paused');
+  await click(p,'[data-slide="3"]');
+  assert(await get(p,'#welcome-stage').getAttribute('data-scene')==='3','manual tour with reduced motion');
+  assert(await p.locator('.gate-panel').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'small phone card fits');
+  await p.route('**/assets/centlet-wallet.webp',r=>r.abort());
+  await p.reload();
+  await p.waitForSelector('.gate-welcome.no-art');
+  assert(await p.locator('.artwork').isHidden()&&await p.locator('[name=password]').isVisible(),'sign-in available without artwork');
+  await click(p,'[data-go=signup]');
+  await text(p,'Create your account');
+  await context.close();
+}
+async function setupChoice(p,id,value,search){
+  await click(p,'#'+id+'-trigger');
+  if(search)await get(p,'.option-sheet input[type=search]').fill(search);
+  await click(p,'.option-sheet [data-value="'+value+'"]');
+  await p.waitForSelector('.option-sheet',{state:'detached'});
+  assert(await get(p,'#'+id).inputValue()===value,'setup picker '+id);
+}
+async function signup(p,a){
+  await p.goto(site);await text(p,'Welcome back');
+  assert(await p.evaluate(()=>!window.sawDarkTheme&&document.documentElement.dataset.theme==='light'),'light sign-in');
+  assert(await p.locator('.gate .centlet-license a[href="/assets/AGPL-3.0.txt"]').isVisible(),'sign-in license');
+  await checkWelcome(p);
+  await requestSignup(p,a);
+  const code=codeFor(a.email);assert(/^\d{6}$/.test(code),'test code');sensitive.push(code);
+  await fill(p,'code',code);await click(p,'.verify-form [type=submit]');await text(p,'Set up your account');
+  await fill(p,'name',a.name+' Demo');await fill(p,'password',a.pass);await fill(p,'repeat',a.pass);await submit(p);
+  await text(p,'Protect your account');await click(p,'[data-go=skip]');await text(p,'Make Centlet yours');
+  assert(await get(p,'#setup-theme').inputValue()==='light'&&await p.locator('html').getAttribute('data-theme')==='light','setup defaults to Light, including on dark devices');
+  assert(await p.locator('.artwork').isVisible()===(p.viewportSize().width>900),'compact setup for narrow screens');
+  if(a===profiles[0]){
+    const size=p.viewportSize();
+    await p.setViewportSize({width:1280,height:720});
+    assert(await p.locator('.gate-side footer').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight),'full setup fits a short laptop');
+    await setupChoice(p,'setup-theme','dark');
+    assert(await p.locator('html').getAttribute('data-theme')==='dark','dark setup preview');
+    await setupChoice(p,'setup-theme','light');
+    await p.setViewportSize(size);
+  }
+  assert(await p.locator('select[name=currency] option').count()===165,'ISO currency choices');
+  await setupChoice(p,'setting-currency',a.currency,a.currency);
+  assert((await get(p,'.tour .cash span').textContent()).includes(a.currency),'tour uses selected example currency');
+  await setupChoice(p,'setup-zone','Asia/Riyadh','Riyadh');
+  // Leave Appearance untouched in the dark-device profile to test the real default.
+  const emailSwitch=get(p,'[name=email]');
+  assert(await emailSwitch.isDisabled()&&!await emailSwitch.isChecked(),'test mode has no outbound email');
+  const switches=p.getByRole('switch');
+  assert(await switches.count()>=4,'setup switches');
+  await click(p,'.setup-option:has([name=income])');
+  assert(!await get(p,'[name=income]').isChecked(),'income switch toggles from the label');
+  await click(p,'.setup-option:has([name=income]) .switch');
+  for(const [name,field] of [['lock','pin'],['tg','token']]){
+    const target='.setup-option:has([name='+name+']) .switch';
+    await click(p,target);
+    const input=get(p,'[name='+field+']');
+    assert(await input.isVisible()&&await input.isEnabled(),'optional setup fields enabled');
+    if(name==='lock')await setupChoice(p,'setup-minutes','15');
+    await input.fill('425731');
+    await click(p,target);
+    assert(await input.isHidden()&&await input.isDisabled()&&!await input.inputValue(),'hidden credentials cleared');
+  }
+  await submit(p);await ready(p);
+  assert(await p.evaluate(()=>!window.sawDarkTheme&&document.documentElement.dataset.theme==='light'&&history.state.centlet.theme==='light'),'first dashboard opens in Light without a dark flash');
+  assert(!await p.locator('.gate-welcome').count(),'tour removed after setup');
+}
+async function startEntry(p,a,description=a.desc,attach=true){
+  await click(p,'.dock-add');await click(p,'[data-action=add-entry]');
+  await fill(p,'amount',a.price);await fill(p,'description',description);
+  assert(await get(p,'#entry-form [name=categoryId]').inputValue()==='','new expenses start without a category');
+  await click(p,'#entry-form [data-choose-category]');
+  await click(p,'.category-sheet [data-id=groceries]');
+  await p.waitForSelector('.category-sheet',{state:'detached'});
+  if(attach)await get(p,'#receipt-files').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+  await click(p,'#entry-form [type=submit]');
+}
+async function logout(p){
+  await click(p,'.topbar [data-page=settings]');await click(p,'.cloud-account .section-toggle');await click(p,'[data-cloud=logout]');
+  await text(p,'Welcome back');
+}
+async function accountMenu(p,a){
+  const lock='.topbar .lock-now',panel='#account-popover';
+  await get(p,lock).focus();await p.keyboard.press('ArrowDown');
+  await text(p,'Set up app lock');
+  await p.keyboard.press('ArrowDown');
+  assert(await p.evaluate(()=>document.activeElement.textContent.trim()==='Sign out'),'keyboard sign out');
+  await p.keyboard.press('Escape');
+  assert(await get(p,lock).evaluate(el=>el.getAttribute('aria-expanded')==='false'&&el===document.activeElement),'menu returns focus');
+  await click(p,lock);await click(p,'.alert-bell');
+  assert(await get(p,panel).isHidden()&&await get(p,'#reminder-popover').isVisible(),'only one topbar panel');
+  await click(p,lock);
+  assert(await get(p,panel).isVisible()&&await get(p,'#reminder-popover').isHidden(),'account menu replaces reminders');
+  await click(p,panel+' button:first-child');
+  await p.waitForSelector('dialog [name=pin]');
+  const pin=String(require('node:crypto').randomInt(100000,1000000));sensitive.push(pin);
+  await fill(p,'password',a.pass);await fill(p,'pin',pin);await submit(p);
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+  await click(p,lock);await text(p,'Lock now');await click(p,panel+' button:first-child');
+  await text(p,'Centlet is locked');
+  assert(!await p.locator('.app-shell').count(),'private page removed on lock');
+  await fill(p,'pin',pin);await submit(p);await ready(p);
+  await click(p,lock);await click(p,panel+' button:last-child');
+  await text(p,'Welcome back');
+  assert(!await p.locator('.app-shell').count(),'private page removed on sign-out');
+  await requestSignup(p,a);
+  assert(!codeFor(a.email),'no new code for existing account');
+  await signInInstead(p,a);
+  await click(p,'[data-go=reset]');
+  assert(await get(p,'[name=email]').inputValue()===a.email,'reset address carried over');
+  await click(p,'[data-go=login]');
+  assert(await get(p,'[name=email]').inputValue()===a.email,'login address carried over');
+  await requestSignup(p,a);
+  await signInInstead(p,a);
+  await fill(p,'password',a.pass);await p.keyboard.press('Enter');await ready(p);
+  assert(!await p.evaluate(()=>window.CentletLock.enabled),'signing out removes the PIN');
+}
+async function login(p,a){
+  await fill(p,'email',a.email);await fill(p,'password',a.pass);await submit(p);await ready(p);
+}
+async function own(p,a){
+  await text(p,a.desc);
+  const body=await p.locator('body').innerText();
+  assert(body.includes(a.currency)&&profiles.filter(x=>x!==a).every(x=>!body.includes(x.desc)),'own records');
+  await emptyBrowser(p);
+}
+async function checkCategoryScroll(p){
+  const fixture=await p.evaluate(()=>{
+    const store=window.CentletStore,date=store.localDate();
+    const categories=store.categoryIcons.slice(0,18).map(({label,icon,color},i)=>({id:'cat'+i,name:label,icon,color}));
+    const transactions=categories.map(({id,name},i)=>({
+      id:'row'+i,categoryId:id,description:name,date,type:'expense',amount:1000*(18-i),attachments:[]
+    }));
+    return {categories,transactions};
+  });
+  for(const tracking of [false,true]){
+    // Load a long list in this browser only, leaving the saved account untouched.
+    await p.route('**/cloud-api/state',async route=>{
+      const response=await route.fetch(),json=await response.json();
+      Object.assign(json.ledger,fixture,{budgetEnabled:tracking});
+      await route.fulfill({response,json});
+    },{times:1});
+    await p.reload();await ready(p);
+    assert(await p.locator('.activity-panel .entry-row').count()>1,'several entries before filtering');
+    const last=get(p,'#app .legend-row');
+    const label=await last.locator('.label').innerText();
+    await last.evaluate(row=>{
+      const list=row.closest('.budget-scroll,.legend');
+      list.scrollTop=list.scrollHeight;
+      if(innerWidth<=900)window.scrollTo(0,row.getBoundingClientRect().bottom+scrollY-innerHeight*.64);
+    });
+    const position=()=>last.evaluate(row=>({scroll:row.closest('.budget-scroll,.legend').scrollTop,y:row.getBoundingClientRect().top}));
+    const start=await position();
+    async function stayed(){
+      const now=await position();
+      return now.scroll===start.scroll&&Math.abs(now.y-start.y)<1;
+    }
+    assert(start.scroll>0,'spending list has overflow');
+    if(tracking){
+      const list=get(p,'.budget-scroll');
+      const indicators=p.locator('.budget-scroll.is-scrolling');
+      await indicators.waitFor({state:'attached'});
+      const width=await list.evaluate(el=>el.clientWidth);
+      await indicators.waitFor({state:'detached'});
+      assert(await list.evaluate(el=>el.clientWidth)===width&&await stayed(),'idle indicator keeps rows stationary');
+      assert(await get(p,'.budget-legend').evaluate(el=>{
+        const bounds=s=>el.querySelector(s).getBoundingClientRect();
+        const amount=bounds('.legend-row b'),spent=bounds('.budget-head span:last-child');
+        const share=bounds('.legend-row .share'),label=bounds('.budget-head span:nth-child(2)');
+        return Math.abs(amount.right-spent.right)<1&&Math.abs(share.left+share.right-label.left-label.right)<2;
+      }),'spending headers align with scrollable rows');
+    }
+    await last.click();
+    assert(await last.isVisible()&&await stayed(),'selecting the last category preserves scrolling');
+    assert(await get(p,'.dial-copy span').innerText()===label&&await get(p,'.matches h2').innerText()===label,'category updates chart and activity');
+    await last.click();
+    assert(await stayed()&&await get(p,'.activity-panel').isVisible(),'toggling off preserves scrolling');
+    await last.press('Enter');
+    assert(await last.evaluate(row=>row===document.activeElement),'category keeps keyboard focus');
+    await p.keyboard.press('Escape');
+    assert(await stayed()&&await last.getAttribute('aria-pressed')==='false','Escape clears the category in place');
+    if(tracking){
+      for(const view of ['Budget','Spending']){
+        await click(p,'.budget-toggle');
+        assert((await position()).scroll===start.scroll&&await last.locator('.label').innerText()===label,
+          'switching to '+view+' preserves the last category');
+      }
+    }
+  }
+  await p.reload();await ready(p);
+}
+async function checkNavigation(p){
+  assert(await get(p,'.entry-row .cash-out').isVisible(),'outgoing transaction has a direction cue');
+  await click(p,'.expand-report');
+  await p.waitForSelector('.ins-plot rect:visible');
+  assert(await get(p,'[data-report-tab=spend]').getAttribute('aria-pressed')==='true','Home opens the relevant report');
+  const report=get(p,'#dialog-root dialog[open]');
+  const layout=await report.evaluate(el=>{
+    const chart=el.querySelector('.ins-plot').getBoundingClientRect();
+    const table=el.querySelector('.ins-list').getBoundingClientRect();
+    return {width:el.clientWidth/innerWidth,height:el.clientHeight/innerHeight,beside:table.left>=chart.right};
+  });
+  const desktop=p.viewportSize().width>=1020;
+  assert(layout.width>=.86 && layout.height>=.88,'reports use the available viewport');
+  assert(layout.beside===desktop,'report table placement adapts to screen width');
+  const motion=selector=>get(p,selector).evaluate(el=>getComputedStyle(el).animationName);
+  assert(await motion('.ins-plot rect:visible')==='ins-grow','spending bars animate on entry');
+  await click(p,'[data-report-tab=income]');
+  assert(await motion('.ins-plot .ins-draw')==='ins-reveal','income charts draw on tab change');
+  await click(p,'[data-report-tab=flow]');
+  await p.waitForSelector('.ins-target .ins-node');
+  assert(await motion('.ins-target svg')==='ins-reveal','cash flow ribbons animate');
+  await p.emulateMedia({reducedMotion:'reduce'});
+  assert(await motion('.ins-target svg')==='none','reduced motion skips ribbon animations');
+  await p.emulateMedia({reducedMotion:'no-preference'});
+  assert(await get(p,'.ins-source').innerText().then(t=>t.includes('Shortfall')),'cash flow accounts for missing income');
+  assert(await get(p,'.ins-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'report fits the viewport');
+  await click(p,'[data-report-tab=prices]');
+  await p.waitForSelector('.ins-empty');
+  await click(p,'#dialog-root [data-close]');
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+  await click(p,'.dock-add');await click(p,'[data-action=add-subscription]');
+  await fill(p,'name','Monthly plan');await fill(p,'amount','9');
+  await click(p,'dialog form [type=submit]');
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+  await click(p,'.alert-bell');
+  assert(await p.locator('.alert-bell i').isVisible(),'new reminder badge');
+  await click(p,'#reminder-popover .read-tick');
+  await p.waitForSelector('#reminder-popover .is-read');
+  assert(!await p.locator('.alert-bell i').isVisible(),'badge clears when all reminders are read');
+  await click(p,'[aria-label="Close reminders"]');
+  await click(p,'.topbar [data-action=theme]');
+  await p.waitForSelector('html[data-theme="dark"]');
+  await p.waitForSelector('#sync',{state:'hidden'});
+  await p.reload();await ready(p);
+  assert(await p.evaluate(()=>history.state.centlet.theme==='dark'&&document.documentElement.dataset.theme==='dark'),'dark preference survives refresh');
+  await click(p,'.alert-bell');
+  assert(await p.locator('#reminder-popover .is-read').isVisible(),'reminder stays read and still due after refresh');
+  await click(p,'#reminder-popover .read-tick');
+  await p.waitForSelector('.alert-bell i');
+  await click(p,'[aria-label="Close reminders"]');
+  await click(p,'.topbar [data-action=theme]');
+  await p.waitForSelector('html[data-theme="light"]');
+  await p.waitForSelector('#sync',{state:'hidden'});
+  await click(p,'.nav-link[data-page=debts]');
+  await click(p,'[data-action=debt-direction][data-tab=owed]');
+  await click(p,'[data-action=debt-tab][data-tab=settled]');
+  await p.reload();await ready(p);
+  assert(await p.locator('.nav-link.active[data-page=debts]').isVisible(),'refresh keeps page');
+  for(const tab of ['owed','settled']){
+    assert(await p.locator('[data-tab='+tab+'][aria-pressed=true]').isVisible(),'refresh keeps '+tab);
+  }
+  await click(p,'.topbar [data-page=settings]');
+  assert(await p.locator('.centlet-license').isVisible()&&(await p.locator('.centlet-license').innerText()).includes('Centlet contributors'),'settings credit');
+  await click(p,'[aria-controls=settings-backups]');
+  await click(p,'#settings-backups [data-copy=create]');
+  await p.waitForSelector('dialog [data-copy=download]');
+  await click(p,'dialog [data-copy=automatic]');
+  await p.reload();await ready(p);
+  await p.waitForSelector('dialog [data-copy=automatic][aria-pressed=true]');
+  await click(p,'dialog [data-copy=saved]');
+  const rows=p.locator('dialog .copy-list article');
+  assert(await rows.count()===1,'refresh did not repeat backup');
+  assert(await rows.locator('.copy-tools button[aria-label] svg').count()===3,'backup actions have labels and icons');
+  assert(await rows.evaluate(el=>el.scrollWidth<=el.clientWidth),'backup fits row');
+  for(const action of ['restore','delete']){
+    const trigger=rows.locator('[data-copy='+action+']');
+    await trigger.click();
+    const box=p.getByRole('alertdialog');
+    await box.waitFor();
+    assert((await box.locator('h2').innerText()).toLowerCase()===action+' backup?','in-app '+action);
+    assert(await box.locator('[data-close]').evaluate(el=>el===document.activeElement),'safe initial focus');
+    if(action==='delete')await p.keyboard.press('Escape');
+    else await box.locator('[data-close]').click();
+    await box.waitFor({state:'detached'});
+    assert(await trigger.isVisible()&&await rows.count()===1,'cancel preserves backup manager');
+  }
+  await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+  await p.reload();await ready(p);
+  assert(await p.locator('#settings-backups [data-copy=manage]').isVisible(),'expanded backup section');
+  assert(!await p.locator('dialog[open]').count(),'closed manager stays closed');
+  await click(p,'[aria-controls=settings-logs]');
+  await click(p,'[data-action=browse-logs]');
+  await p.waitForSelector('[data-folder=request]');
+  assert(!await get(p,'[data-admin]').isVisible(),'no administrative controls');
+  await click(p,'[data-root]');
+  assert(!(await get(p,'#log-branches').isVisible()),'log root collapses');
+  await click(p,'[data-expand]');
+  assert(await get(p,'[data-read]').isVisible(),'expand all reveals log files');
+  await click(p,'[data-group=request]');
+  assert(await get(p,'#logs-request [data-file]').isChecked(),'request folder selects its files');
+  const treeHeight=()=>get(p,'#log-branches').evaluate(el=>el.clientHeight);
+  const expandedHeight=await treeHeight();
+  await click(p,'[data-folder=request]');
+  assert(await treeHeight()===expandedHeight,'folding the tree keeps the dialog stable');
+  await click(p,'[data-folder=request]');
+  assert(await get(p,'#logs-request [data-file]').isChecked(),'selection survives reopening a folder');
+  assert(await get(p,'[data-group=all]').evaluate(el=>el.indeterminate),'partial log selection');
+  await click(p,'[data-group=all]');
+  assert(await get(p,'[data-group=all]').isChecked(),'all log files');
+  await click(p,'[data-group=all]');
+  assert(await get(p,'[data-export]').isDisabled(),'empty selection');
+  await get(p,'#log-query').fill('request_');
+  assert(await treeHeight()===expandedHeight,'filtering keeps the dialog stable');
+  await click(p,'[data-file]');
+  await click(p,'[data-read]');
+  await p.waitForSelector('.log-lines');
+  const preview=await get(p,'.log-lines').innerText();
+  assert(preview.includes('requestId')&&!preview.includes('scope')&&profiles.every(a=>!preview.includes(a.email)&&!preview.includes(a.desc)),'scoped preview');
+  await click(p,'[data-back]');
+  const [download]=await Promise.all([p.waitForEvent('download'),click(p,'[data-export]')]);
+  const data=require('node:zlib').gunzipSync(await require('node:fs/promises').readFile(await download.path())).toString();
+  assert(data.includes('manifest.json')&&data.includes('request/request_')&&!data.includes('authentication/'),'selected archive members');
+  await download.delete();
+  await click(p,'[data-reset]');
+  await click(p,'[data-dates]');
+  await click(p,'#log-from-trigger');
+  await click(p,'.date-sheet [data-day][aria-current=date]');
+  await p.waitForSelector('.date-sheet',{state:'detached'});
+  assert(!!await get(p,'#log-from').inputValue(),'log date picker');
+  assert(await get(p,'.log-manager').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'log browser fits');
+  await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+  await click(p,'[aria-controls=settings-reminders]');
+  const mail=get(p,'#settings-reminders [data-cloud=email]');
+  assert(await mail.isDisabled()&&await mail.getAttribute('aria-checked')==='false','SMTP unavailable switch');
+  await emptyBrowser(p);
+}
+async function checkCategoryIcons(p){
+  const section='[aria-controls=settings-category-settings]';
+  const tint=selector=>get(p,selector).evaluate(el=>getComputedStyle(el).getPropertyValue('--tint').trim());
+  const save=async()=>{
+    await click(p,'.category-form [type=submit]');
+    await p.waitForSelector('dialog[open]',{state:'detached'});
+  };
+  await click(p,section);
+  const list=get(p,'.category-window');
+  await list.evaluate(el=>el.scrollTop=30);
+  const offset=await list.evaluate(el=>el.scrollTop);
+  await click(p,'.category-edit[data-id=transport]');
+  await save();
+  assert(await list.evaluate(el=>el.scrollTop)===offset,'editing a category preserves the list position');
+  await click(p,'[data-action=add-category]');
+  await fill(p,'name','Plane');
+  await click(p,'.category-icons [value=plane]');
+  const blue=await tint('.category-icons [value=plane]');
+  assert(blue&&await tint('[data-icon-preview]')===blue,'category preview uses the icon color');
+  assert(await get(p,'.category-icons').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&
+    [...el.querySelectorAll('label')].every(label=>label.querySelector('.entry-icon > svg'))),'category icons fit and render');
+  await save();
+  const plane='[aria-label="Edit Plane"]';
+  assert(await tint(plane+' .entry-icon')===blue,'saved category tint');
+  await click(p,plane);
+  assert(await get(p,'.category-icons [value=plane]').isChecked(),'saved category selection');
+  await click(p,'.category-icons [value=fuel]');
+  const red=await tint('[data-icon-preview]');
+  assert(red&&red!==blue,'changing icon updates the tint');
+  await save();
+  await p.reload();await ready(p);
+  if(await get(p,section).getAttribute('aria-expanded')==='false')await click(p,section);
+  assert(await tint(plane+' .entry-icon')===red,'edited category tint survives reload');
+  await click(p,plane);
+  assert(await get(p,'.category-icons [value=fuel]').isChecked(),'edited icon survives reload');
+  await click(p,'.category-form [data-close]');
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+}
+async function checkBudgets(p){
+  // Each isolated profile starts in Settings after the navigation checks.
+  await click(p,'[aria-controls=settings-preferences]');
+  assert(!await get(p,'#setting-budget').isChecked(),'tracking is optional');
+  await click(p,'#setting-budget+span');
+  async function setBudget(selector,amount){
+    await click(p,selector);
+    await fill(p,'amount',amount);
+    await click(p,'.budget-form [value=monthly]');
+    await click(p,'.budget-form [type=submit]');
+    await p.waitForSelector('.budget-sheet',{state:'detached'});
+  }
+  await setBudget('#settings-preferences .budget-edit','100');
+  await click(p,'.nav-link[data-page=overview]');
+  await click(p,'.budget-toggle');
+  await setBudget('.budget-legend [data-budget-id=groceries]','10');
+  assert(await get(p,'.budget-legend .usage-ring.over').isVisible(),'category overspend');
+  const last='.budget-scroll .legend-row:last-child';
+  const position=()=>get(p,last).evaluate(row=>({
+    id:row.dataset.budgetId,offset:row.parentElement.scrollTop,y:row.getBoundingClientRect().top
+  }));
+  await get(p,last).evaluate(row=>{
+    row.parentElement.scrollTop=row.parentElement.scrollHeight;
+    if(innerWidth<=900)window.scrollTo(0,row.getBoundingClientRect().bottom+scrollY-innerHeight*.65);
+  });
+  const before=await position();
+  assert(before.offset>0,'budget categories overflow');
+  for(const value of ['12','18']){
+    await setBudget(last,value);
+    const after=await position();
+    assert(after.id===before.id&&after.offset===before.offset&&Math.abs(after.y-before.y)<1,'budget save keeps the edited row in place');
+    assert(await get(p,last).evaluate(row=>row===document.activeElement&&!!row.querySelector('.budget-percent')),'saved budget keeps focus and shows usage');
+  }
+  await click(p,'.expand-report');
+  assert(await get(p,'[data-report-tab=budget]').getAttribute('aria-pressed')==='true','Home opens budget report');
+  assert((await get(p,'.budget-row[data-budget-id=groceries] .budget-balance').innerText()).includes('over'),'category report balance');
+  const checkLayout=async()=>{
+    const layout=await get(p,'.ins-body').evaluate(el=>{
+      const rect=s=>el.querySelector(s).getBoundingClientRect();
+      const stats=rect('.ins-stats'),chart=rect('.ins-plot'),table=rect('.ins-list');
+      const tops=Array.from(el.querySelectorAll('.ins-stats strong'),n=>n.getBoundingClientRect().top);
+      return {fits:el.scrollWidth<=el.clientWidth+1,above:stats.bottom<=chart.top,aligned:Math.max(...tops)-Math.min(...tops)<2,
+        beside:table.left>=chart.right,below:table.top>=chart.bottom};
+    });
+    assert(layout.fits&&layout.above&&layout.aligned,'aligned budget summary above the chart without horizontal scroll');
+    assert(p.viewportSize().width>=1020?layout.beside:layout.below,'budget categories follow the report layout');
+  };
+  await checkLayout();
+  await setBudget('.budget-table [data-budget-id=groceries]','65');
+  assert((await get(p,'.budget-scroll .legend-row:last-child').getAttribute('data-budget-id'))===before.id&&
+    (await position()).offset===before.offset,'report edits preserve the Home budget list');
+  assert((await get(p,'.budget-row[data-budget-id=groceries] .budget-balance').innerText()).includes('left'),'category balance refreshes after editing');
+  await click(p,'#ins-period-trigger');
+  await click(p,'.period-options [data-value="12"]');
+  await checkLayout();
+  assert(await p.locator('.budget-table .budget-row:enabled').count()===0,'multi-month budget rows are read-only');
+  await click(p,'[data-report-tab=spend]');
+  assert(await get(p,'.ins-list .ins-row').isVisible()&&!await p.locator('.budget-row').count(),'spending rows restored after leaving budget');
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+  await p.reload();await ready(p);
+  assert(!await get(p,'#budget-view').isChecked(),'budget view resets');
+  await click(p,'.budget-toggle');
+  assert((await get(p,'.budget-metrics').innerText()).includes('100.00'),'budget survives refresh');
+}
+async function provision(browser,a,i){
+  const context=await browser.newContext({viewport:[{width:1366,height:868},{width:820,height:1040},{width:390,height:844}][i],hasTouch:i>0,isMobile:i===2,colorScheme:i===1?'dark':'light'});
+  const p=await open(context);await signup(p,a);await startEntry(p,a);await own(p,a);
+  await p.reload();await ready(p);await own(p,a);
+  assert(await p.evaluate(()=>!performance.getEntriesByType('resource').some(r=>r.name.includes('/assets/centlet-')&&r.name.endsWith('.webp'))),'signed-in reload skips tour images');
+  if(i===1)assert(await p.evaluate(()=>!window.sawDarkTheme),'no dark flash on light account');
+  await checkCategoryScroll(p);
+  await checkNavigation(p);
+  await checkCategoryIcons(p);
+  await checkBudgets(p);
+  await accountMenu(p,a);await own(p,a);
+  return p;
+}
+async function closed(p){
+  await p.waitForURL(site+'closed.html');await text(p,'This tab is closed');
+  assert(profiles.every(x=>!p.url().includes(x.email)),'closed');
+}
+async function checkPaymentFlows(browser){
+  const ctx=await browser.newContext({viewport:{width:1366,height:850}});
+  const p=await open(ctx);
+  const a={...profiles[0],email:'cash.'+run+'@example.test'};
+  sensitive.push(a.email);
+  let errors=0;
+  p.on('console',m=>{if(['warning','error'].includes(m.type()))errors++});
+  await signup(p,a);
+  const go=async key=>{
+    await click(p,'.nav-link[data-page='+key+']');
+    await p.waitForSelector('.outgoing',{state:'detached'});
+  };
+  const done=()=>p.waitForSelector('dialog[open]',{state:'detached'});
+  const save=async()=>{await click(p,'dialog form [type=submit]');await done();await p.waitForSelector('#sync',{state:'hidden'});};
+  const row=name=>p.locator('main').getByText(name,{exact:true}).first().click();
+  const category=async name=>{
+    await click(p,'[data-choose-category]');
+    await p.locator('.category-sheet .choice-list').getByText(name,{exact:true}).click();
+    await p.waitForSelector('.category-sheet',{state:'detached'});
+  };
+  const metrics=async (income,left)=>{
+    const numbers=await p.locator('main .metric strong:visible').allTextContents();
+    assert(numbers.join('|')===income+'|'+left,'Home income and remaining '+income+' / '+left);
+  };
+  await click(p,'.topbar [data-page=settings]');await click(p,'[aria-controls=settings-category-settings]');
+  await click(p,'[data-action=add-category]');await fill(p,'name','Salary');await click(p,'.category-icons [value=briefcase]');await save();
+  await go('expenses');await click(p,'.dock-add');await fill(p,'amount','900');
+  await click(p,'#entry-form [type=submit]');
+  assert(await get(p,'.form-error').innerText()==='Choose a category for this expense.','missing category keeps form open');
+  await category('Transport');await click(p,'[data-type=income]');
+  assert(await get(p,'[name=categoryId]').inputValue()==='','expense choice stays separate');
+  await category('Salary');await click(p,'[data-type=expense]');
+  assert(await get(p,'[name=categoryId]').inputValue()==='transport','expense draft kept');
+  await click(p,'[data-type=income]');await save();
+  await p.reload();await ready(p);await text(p,'Salary');await metrics('900.00','900.00');
+  await row('Salary');assert((await get(p,'[data-choose-category]').innerText()).includes('Salary'),'income category saved');
+  await p.keyboard.press('Escape');await done();
+  await go('debts');await click(p,'.dock-add');
+  await fill(p,'name','Car financing');await fill(p,'original','1000');await click(p,'[data-plan=fixed]');
+  const today=await p.evaluate(()=>window.CentletStore.localDate());
+  assert(await get(p,'[name=startDate]').inputValue()===today,'default start date');
+  await fill(p,'installment','100');
+  await click(p,'#debt-date-trigger');await click(p,'[data-today]');await save();
+  await row('Car financing');await text(p,'Debt date');await click(p,'[data-record-payment]');
+  await fill(p,'amount','120');await save();await p.reload();await ready(p);
+  assert((await get(p,'.debt-row .entry-amount').innerText()).includes('880.00'),'loan reduced');
+  await go('expenses');await text(p,'Debt payment');
+  assert(await p.locator('main [data-action=edit-payment]').count()===1,'one outgoing payment');
+  await click(p,'[data-action=filter-category]');await click(p,'.category-sheet [data-id=debt-payments]');
+  await row('Car financing');await fill(p,'amount','100');await save();
+  await go('overview');await metrics('900.00','800.00');
+  // The debt, report and category sheets share the phone transition.
+  await p.setViewportSize({width:393,height:852});
+  await go('debts');await click(p,'.dock-add');await nextPicker('#debt-direction-trigger','.direction-picker');
+  await click(p,'[data-value=owed]');await p.waitForSelector('.direction-picker',{state:'detached'});
+  await fill(p,'name','Travel advance');await fill(p,'original','200');
+  await nextPicker('#debt-start-date-trigger','.date-sheet');await click(p,'[data-today]');await save();
+  await row('Travel advance');await click(p,'[data-record-payment]');await fill(p,'amount','60');await save();
+  await go('overview');await p.reload();await ready(p);await metrics('960.00','860.00');
+  assert(await p.locator('main [data-action=edit-payment]').count()===2,'both directions, once each');
+  await click(p,'.expand-report');
+  await nextPicker('#ins-period-trigger','.period-sheet');
+  await click(p,'.period-options [data-value="1"]');await p.waitForSelector('.period-sheet',{state:'detached'});
+  await p.keyboard.press('Escape');await done();
+  await go('expenses');
+  assert(await p.locator('main [data-action=edit-payment]').count()===1,'incoming payments excluded from expenses');
+  await click(p,'.dock-add');await nextPicker('[data-choose-category]','.category-sheet');
+  await p.keyboard.press('Escape');await p.waitForSelector('.category-sheet',{state:'detached'});
+  await p.keyboard.press('Escape');await done();
+  await row('Car financing');await click(p,'[data-delete-payment]');await click(p,'[data-accept]');await done();
+  await go('overview');await metrics('960.00','960.00');
+  assert(await p.locator('main [data-action=edit-payment]').count()===1,'deleted repayment removed');
+  await go('debts');await click(p,'[data-action=debt-direction][data-tab=owe]');
+  assert((await get(p,'.debt-row .entry-amount').innerText()).includes('1,000.00'),'removing from Expenses restores debt');
+  assert(errors===0,'no console errors/warnings');
+  await ctx.close();
+  async function nextPicker(selector,panel){
+    await click(p,selector);
+    const anim=await get(p,panel).evaluate(el=>el.getAnimations().find(a=>a.id==='present')?.effect.getKeyframes()[0].transform);
+    assert(anim?.includes('translateY(101%)'),'slides up '+panel);
+    await get(p,panel).evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+    assert(await get(p,panel).evaluate(el=>el.scrollWidth<=el.clientWidth+1 && Math.abs(innerHeight-el.getBoundingClientRect().bottom)<2),'mobile picker fit '+panel);
+  }
+}
+async function main(browser){
+  await checkCompactWelcome(browser);
+  await checkPaymentFlows(browser);
+  console.log('Debt balances, cash flow, categories and mobile pickers passed.');
+  const tabs=await Promise.all(profiles.map((a,i)=>provision(browser,a,i)));
+  console.log('Three browser profiles registered, posted receipts, refreshed and signed in privately.');
+  const [first,second,third]=tabs;
+  const [a,b,c]=profiles;
+  const shadow=await open(first.context());
+  await shadow.goto(site);await ready(shadow);
+  await click(shadow,'[data-action=edit-entry]');
+  assert(await get(shadow,'[name=description]').inputValue()===a.desc&&!await shadow.locator('gift').count(),'literal punctuation and angle brackets survive save, reload and edit');
+  const childReady=shadow.context().waitForEvent('page');
+  await click(shadow,'.receipt-open');
+  const preview=await childReady;
+  await preview.waitForSelector('.preview img',{timeout:10000});
+  assert(await preview.locator('img').evaluate(el=>el.complete&&el.naturalWidth>0),'preview media');
+  assert(preview.url()===site+'preview.html','preview url');
+  await shadow.keyboard.press('Escape');await shadow.waitForSelector('dialog[open]',{state:'detached'});
+  await logout(shadow);await closed(preview);await login(shadow,a);await own(shadow,a);
+  console.log('Private preview retired after logout.');
+  await closed(first);await click(first,'a');await ready(first);await own(first,a);
+  // Delay a normal acknowledgement after the database commit.
+  let waitForAck,release;
+  const ack=new Promise(resolve=>{waitForAck=resolve;setTimeout(()=>resolve(0),15000).unref();}),hold=new Promise(resolve=>release=resolve);
+  await first.route('**/cloud-api/save',async route=>{
+    const r=await route.fetch();waitForAck(r.status());await hold;
+    await route.fulfill({response:r}).catch(()=>{});
+  },{times:1});
+  await startEntry(first,a,'Delayed reply',false);
+  assert(await ack===200,'acknowledgement');
+  await logout(shadow);await closed(first);await login(shadow,b);await own(shadow,b);
+  release();await pause(600);await closed(first);
+  assert(!(await shadow.locator('body').innerText()).includes('Delayed reply'),'late response displayed');
+  await logout(shadow);await login(shadow,a);await text(shadow,'Delayed reply');await own(shadow,a);
+  console.log('Delayed successful response during account switch stayed with its owner.');
+  // A failed request before delivery does not mutate the saved account.
+  await third.route('**/cloud-api/save',route=>route.abort('internetdisconnected'),{times:1});
+  await startEntry(third,c,'Offline entry',false);await third.waitForSelector('#entry-form .form-error:not(:empty)');
+  await third.reload();await ready(third);await own(third,c);
+  assert(!(await third.locator('body').innerText()).includes('Offline entry'),'offline pending entry');
+  console.log('Disconnected save was visibly rejected. Refresh returned the committed version.');
+  // Two windows with the same prior revision edit at the same time.
+  const sibling=await open(second.context());
+  await sibling.goto(site);await ready(sibling);
+  const results=await Promise.all([second,sibling].map(async(p,i)=>{
+    const result=p.waitForResponse(r=>r.url()===site+'cloud-api/save');
+    await startEntry(p,b,'Edit '+i,false);return (await result).status();
+  }));
+  assert(results.includes(409)&&results.includes(200),'conflicting saves');
+  const winner=results.indexOf(200);
+  for(const p of [second,sibling]){
+    await p.reload();await ready(p);await text(p,'Edit '+winner);await own(p,b);
+    assert(!(await p.locator('body').innerText()).includes('Edit '+(1-winner)),'revision mismatch');
+  }
+  await sibling.close();
+  console.log('Two-window edit conflict preserved the confirmed result.');
+  let waitForState,continueState;
+  const gotState=new Promise((resolve,reject)=>{waitForState=resolve;setTimeout(()=>reject(Error()),15000).unref();}),pending=new Promise(resolve=>continueState=resolve);
+  const delayed=await open(third.context());
+  await delayed.route('**/cloud-api/state',async route=>{
+    const r=await route.fetch();waitForState();await pending;
+    await route.fulfill({response:r}).catch(()=>{});
+  },{times:1});
+  await delayed.goto(site,{waitUntil:'domcontentloaded'});await gotState;
+  await logout(third);await closed(delayed);await login(third,a);
+  continueState();await pause(400);await closed(delayed);await own(third,a);await text(third,'Delayed reply');
+  console.log('Late initial account response retired without showing an old or new account.');
+
+  await Promise.all((await browser.contexts()).flatMap(ctx=>ctx.pages()).filter(page=>page.url()===site).map(p=>logout(p)));
+  assert(!logged&&!external&&issues.length===0,'privacy or browser exception');
+  console.log('Checks',checked,'responses',responses,'external',external,'sensitive console matches',logged,'page errors',issues.length);
+}
+(async()=>{
+  // Include the real scrollbar gutters found on desktop and narrow windows.
+  const browser=await chromium.launch({channel:'msedge',headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
+  try{await main(browser);}
+  catch(e){
+    console.log('Failed',e.safe||e.name,'at',e.stack.split('\n').filter(l=>l.includes('.cjs:')).map(l=>l.match(/\.cjs:(\d+):/)?.[1]).slice(-5),'issues',issues.slice(0,5));
+    process.exitCode=1;
+  }finally{await browser.close();}
+})();

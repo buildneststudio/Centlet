@@ -1,0 +1,168 @@
+/* The switch belongs to the spending chart. The same column stays in place
+   whether it shows share of spending or proportion of each budget used. */
+.budget-ready .chart-area {padding-top:26px}
+.budget-ready .dial {aspect-ratio:1}
+.budget-ready .dial>.ring {display:block}
+.budget-toggle {
+  position:absolute;left:var(--gutter);top:2px;z-index:1;display:flex;align-items:center;gap:8px;
+  height:36px;cursor:pointer;font-size:clamp(14px,1.15vw,18px);font-weight:550
+}
+.budget-toggle .switch {width:36px;height:21px}
+.budget-toggle .switch span {width:36px;height:21px}
+.budget-toggle .switch span:before {width:17px;height:17px;margin:2px}
+.budget-toggle .switch input:checked+span:before {transform:translateX(15px)}
+.usage-dial {display:flow-root;position:relative;container-type:inline-size;aspect-ratio:1;min-width:0}
+.usage-dial .usage-ring {width:85%;height:85%;margin:7.5%}
+.usage-ring {fill:none;display:block;stroke-width:10;stroke-linecap:round;overflow:visible}
+.usage-ink {stroke:var(--blue)}
+.usage-ring.over .usage-ink {stroke:var(--outgoing)}
+.usage-dial .dial-copy strong {font-size:min(17cqw,calc(108cqw / var(--digits)))}
+.budget-percent,.budget-add {display:inline-flex;gap:6px;align-items:center;justify-content:center;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:450}
+.budget-percent .usage-ring {stroke-linecap:butt;width:1.33em;height:1.33em;stroke-width:15;flex:none}
+.budget-percent .usage-ink {stroke:var(--green)}
+.budget-legend {--budget-row:clamp(34px,4.3svh,49px);--budget-columns:1.48em minmax(0,1fr) 5.5em minmax(4.5em,23%)}
+.budget-legend .panel-header {margin-bottom:.25em}
+.budget-legend .legend-row,.budget-head {
+  min-height:var(--budget-row);display:grid;grid-template-columns:var(--budget-columns);align-items:center;gap:.45em
+}
+/* Give labels and values the same grid width, including on systems that
+   reserve space for a native scrollbar. Keep its thumb clear of amounts. */
+.budget-legend .panel-header,.budget-head {overflow:hidden;scrollbar-gutter:stable}
+.budget-head {min-height:1.8em;color:var(--muted);border-bottom:1px solid var(--hair)}
+.budget-head span:first-child {grid-column:span 2}
+.budget-head span:nth-child(2),.budget-legend .share {text-align:center}
+.budget-head span:last-child {text-align:right}
+.budget-head span {font-size:.78em;font-weight:500}
+.budget-scroll {max-height:calc(var(--budget-row)*5);overflow-y:auto;scrollbar-gutter:stable;margin-inline-end:-7px;padding-inline-end:7px}
+.budget-scroll .legend-row {font-size:inherit}
+.budget-scroll .legend-row:focus-visible {outline-offset:-2px}
+.budget-scroll .legend-row[aria-pressed=true] {box-shadow:none}
+.budget-legend .budget-percent,.budget-legend .share {font-size:.87em}
+.budget-legend .legend-row .budget-add .icon {width:1.18em;height:1.18em;color:var(--blue)}
+.budget-edit {display:inline-grid;place-items:center;color:var(--blue);width:30px;height:30px;border-radius:10px;vertical-align:middle}
+.budget-edit:hover {background:var(--blue-soft)}
+.budget-edit .icon,.metric .budget-edit .icon {color:var(--blue);width:18px;height:18px;stroke-width:2}
+.settings-row .budget-edit {background:var(--soft);height:38px;width:38px;border-radius:12px}
+.budget-metrics .metric {padding:clamp(7px,1.25svh,17px) 0}
+.budget-metrics .metric span {font-size:clamp(14px,1.29vw,20px);gap:.48em}
+.budget-metrics .metric strong {margin-top:4px;font-size:min(2.27vw,3.7svh,calc(166cqw / var(--digits)))}
+.budget-metrics .metric .budget-edit {margin-block:-5px;margin-left:-5px}
+.budget-metrics .metric:only-child > span > .icon {color:var(--blue)}
+
+/* Shared monthly and category editor. Use the existing anchored picker and phone sheet. */
+.budget-sheet .budget-form {gap:13px;margin-top:5px}
+.budget-sheet[data-side] .dialog-content {overflow-y:auto;overscroll-behavior:contain}
+.budget-context,.budget-left {font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.budget-context {display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.budget-context b {color:var(--text);font-weight:600}
+.budget-left:empty {display:none}
+.budget-left {font-weight:560;margin-top:-6px}
+.budget-scope {display:grid;gap:6px;font-size:14px}
+.budget-scope label {display:flex;align-items:center;gap:9px;cursor:pointer;min-height:30px}
+.budget-scope input {accent-color:var(--blue);height:17px;width:17px;margin:0}
+.budget-sheet [data-budget-warning] {color:var(--outgoing);margin:0}
+.budget-sheet .form-actions {margin:0}
+.is-over {color:var(--outgoing)}
+.is-under {color:var(--incoming)}
+
+/* Use the Reports split view. Give the fourth column and the category balances room. */
+.budget-usage {display:flex;align-items:center;gap:4px;font-size:15px;color:var(--muted);overflow-wrap:anywhere}
+.budget-usage .budget-percent {min-width:0}
+.ins-overview:has(.budget-heading) {container-type:inline-size}
+.budget-stats>div {container-type:normal}
+.budget-stats strong {font-size:clamp(15px,3.7cqw,30px)}
+.budget-stats span {display:flex;align-items:center;gap:2px;min-height:20px}
+.budget-stats .budget-edit {margin-block:-6px;flex:none}
+@container (max-width:540px) {
+  .budget-heading h3 {font-size:min(5.65cqw,24px)}
+  .budget-usage {font-size:clamp(12px,3.7cqw,14px)}
+  .budget-stats {grid-template-columns:1fr 1.38fr 1fr}
+  .budget-stats>div {padding-inline:3cqw 1cqw}
+  .budget-stats span {font-size:clamp(11px,3.5cqw,14px);gap:0}
+  .budget-stats .budget-edit {width:24px;margin-right:-4px}
+  .budget-stats .budget-edit .icon {width:15px;height:15px}
+}
+@container (max-width:340px) {
+  .budget-stats .budget-edit {width:20px}
+  .budget-stats strong {font-size:4.5cqw}
+}
+.budget-value {font-weight:680;fill:var(--text);font-size:14px;stroke:var(--surface);stroke-width:4px;paint-order:stroke;pointer-events:none}
+.budget-heading ~ .ins-plot .ins-layer:first-child>path {stroke-width:1.7;stroke-linecap:butt}
+.budget-heading ~ .ins-plot [data-ins-mark]:is(:focus-visible,:hover) circle:last-child {fill:color-mix(in srgb,var(--blue) 13%,transparent)}
+.ins-key .guide:before {border:0;height:2px;background:repeating-linear-gradient(90deg,var(--c) 0 6px,transparent 6px 11px)}
+.budget-table {min-width:0}
+.budget-table .ins-row {grid-template-columns:minmax(0,1.65fr) 1fr .88fr 1fr;letter-spacing:-.015em}
+.budget-table .ins-row>span:nth-child(3) {text-align:center}
+.budget-row:disabled,.budget-legend button:disabled {cursor:default;opacity:1}
+.budget-row .budget-percent {font-size:.92em;gap:4px}
+.budget-name {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:7px;row-gap:2px}
+.budget-name .label {font-weight:550;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.budget-name .icon {grid-row:span 2;color:var(--tint);width:1.28em;height:1.28em;stroke-width:2.1}
+[data-theme=dark] .budget-name .icon {color:color-mix(in srgb,var(--tint) 80%,white)}
+.budget-limit .icon {display:block;margin-left:auto;color:var(--blue);width:1.25em;height:1.25em}
+.budget-row small {display:block;font-size:12px;font-weight:450;line-height:1.2}
+.budget-limit small {color:var(--muted)}
+.budget-row:disabled:hover {color:inherit}
+@media(min-width:1020px){
+  .ins-body section:has(.budget-table) {grid-template-columns:minmax(0,1fr) max(39%,410px)}
+  .budget-table {grid-template-columns:minmax(0,1fr) auto}
+}
+@media(max-width:1019px){
+  .budget-table {border-top:1px solid var(--hair);padding-top:16px;margin-top:16px}
+  .budget-table h4 {display:block;font-size:19px;letter-spacing:-.025em;margin:0 0 6px}
+  .budget-table .budget-row {min-height:52px}
+}
+@media(min-width:901px) and (max-height:820px) {
+  .budget-legend {--budget-row:clamp(31px,4.4svh,36px)}
+  .budget-ready .chart-area {padding-top:24px}
+}
+@media(max-width:900px){
+  .budget-toggle {left:0}
+  .budget-ready .chart-area {padding-top:28px}
+  .budget-legend {--budget-row:44px;--budget-columns:1.45em minmax(0,1fr) 4.85em minmax(4.4em,23%)}
+  .budget-legend .panel-header {display:flex;min-height:28px;margin:4px auto}
+  .budget-legend h2 {font-size:1.14em}
+  .budget-legend .legend-row,.budget-head {gap:.32em}
+  .budget-legend .label {font-size:.94em}
+  .spending .budget-ready .metrics {gap:6px}
+  .spending .budget-ready .metric {display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 0 6px}
+  .spending .budget-ready .metric span {font-size:clamp(12px,3.3vw,15px);gap:4px;min-height:20px;font-weight:530;color:var(--muted)}
+  .spending .budget-ready .metric strong {margin:0;font-size:min(1.13em,calc(160cqw / var(--digits)))}
+  .spending .budget-ready .metric .icon {width:1.16em;height:1.16em}
+  .spending .budget-ready .budget-edit {width:23px;margin-right:-5px}
+}
+@media(max-width:560px){
+  .budget-heading {flex-wrap:wrap}
+  .budget-table .ins-row {grid-template-columns:minmax(0,1.55fr) 1fr .85fr 1fr;gap:4px}
+  .budget-name {column-gap:4px}
+  .budget-row .budget-percent {font-size:12px}
+}
+@media(max-width:420px){
+  .budget-table .ins-row {grid-template-columns:minmax(0,1fr) 60px minmax(0,.66fr);grid-template-areas:"name used spent" "name used limit";row-gap:2px}
+  .budget-table .ins-columns {grid-template-areas:"name used spent"}
+  .budget-table .ins-columns>span:nth-child(2) {display:none}
+  .budget-name {grid-area:name}
+  .budget-row .budget-percent {grid-area:used}
+  .budget-spent {grid-area:spent}
+  .budget-limit {grid-area:limit;color:var(--muted);font-size:12px}
+  .budget-limit:not(.unset)::before {content:"of "}
+  /* The compact table has no separate limit column. Match the Home add button. */
+  .budget-row:has(.budget-limit.unset) {grid-template-areas:"name used spent"}
+  .budget-row .budget-limit.unset {grid-area:used;text-align:center}
+  .budget-limit.unset .icon {margin:auto;width:18px;height:18px}
+  .budget-limit.unset + .budget-percent {display:none}
+}
+@media(max-width:380px){
+  .budget-legend {--budget-columns:1.3em minmax(0,1fr) 4.7em 4.3em;padding-inline:11px}
+  .budget-legend .budget-percent {gap:3px}
+  .budget-legend .legend-row .label {font-size:13px}
+  .budget-head span {font-size:11px}
+  .budget-name .icon {display:none}
+  .budget-name {grid-template-columns:minmax(0,1fr)}
+  .insights:has([data-report-tab=budget]) .ins-tabs button {padding-inline:4px}
+  .budget-metrics .metric > span > .icon {display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  .usage-ink {animation:budget-fill .64s cubic-bezier(.19,.77,.24,1) backwards}
+  @keyframes budget-fill {from {stroke-dasharray:0 100}}
+}

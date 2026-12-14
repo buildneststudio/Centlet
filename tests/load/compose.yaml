@@ -1,0 +1,38 @@
+# Isolated test environment, with no published ports or real credentials.
+name: centlet-capacity
+services:
+  db:
+    volumes: !override
+      - testadmin:/admin:ro
+      - testdb:/var/lib/postgresql/data
+  web:
+    environment:
+      SMTP_HOST: ""
+      SMTP_PORT: "465"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      SMTP_FROM: ""
+      TELEGRAM_ACCOUNT_EMAIL: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      SITE: http://localhost:4195
+      CENTLET_TUNNEL_ORIGIN: ""
+      CENTLET_LISTEN_PORT: "4195"
+      CENTLET_TRUSTED_PROXY: ""
+      CENTLET_TEST_ONLY: "capacity"
+    ports: !reset []
+    volumes: !override
+      - testadmin:/provision/data/admin
+      - testkeys:/provision/data/app
+      - testkeys:/keys:ro
+      - teststorage:/storage
+      - ./tests/load:/qa:ro
+      - ./tests/integration/accounts.cjs:/qa-account.cjs:ro
+volumes:
+  testdb:
+  testadmin:
+  testkeys:
+  teststorage:
+networks:
+  default:
+    internal: true

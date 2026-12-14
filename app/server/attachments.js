@@ -1,0 +1,94 @@
+'use strict';
+const fs=require('node:fs/promises');
+const {constants}=require('node:fs');
+const {randomBytes,createHash}=require('node:crypto');
+const {encrypt,decrypt,fail}=require('./db');
+const {lookup,directory,accountDir,prepare}=require('./storage');
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const tag=(uid,id,ref)=>'object-key:'+uid+':'+id+':'+ref;
+const wrap=(uid,id,ref,key)=>encrypt(tag(uid,id,ref),key);
+const unwrap=(uid,row)=>decrypt(tag(uid,row.id,row.locator),row.wrapped_key);
+const valid=ref=>typeof ref==='string'&&/^\d{4}\/(?:0[1-9]|1[0-2])\/[a-f0-9]{64}$/.test(ref);
+function relative(ref){
+  if(!valid(ref))fail('Invalid attachment reference.');
+  const [year,month,hash]=ref.split('/');
+  return year+'/'+month+'/'+hash.slice(0,2)+'/'+hash+'.enc';
+}
+async function filename(uid,ref,create=false){
+  const parts=relative(ref).split('/');
+  let parent=await accountDir('uploads',uid,create);
+  for(const sub of parts.slice(0,-1)){
+    parent+='/'+sub;await directory(parent,create);
+  }
+  return parent+'/'+parts.at(-1);
+}
+async function read(uid,ref){
+  try{
+    const file=await lookup(await filename(uid,ref),p=>fs.open(p,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK));
+    try{
+      const st=await file.stat();
+      if(!st.isFile()||st.size<=28||st.size>10485760+28)throw Error();
+      const data=await file.readFile();
+      if(digest(data)!==ref.slice(-64))throw Error();
+      return data;
+    }finally{await file.close();}
+  }catch{fail('File not available. Restore the file in the uploads folder and try again.',404);}
+}
+async function load(uid,row){
+  const body=await read(uid,row.locator);
+  try{return decrypt('receipt:'+row.id,body,unwrap(uid,row));}catch{fail('File not available.',404);}
+}
+async function store(uid,id,data,q){
+  const key=randomBytes(32),sealed=encrypt('receipt:'+id,data,key);
+  const locator=new Date().toISOString().slice(0,7).replace('-','/')+'/'+digest(sealed),path=await filename(uid,locator,true);
+  const file=await fs.open(path,'wx',0o600);
+  try{
+    if(process.getuid()===0)await file.chown(1000,1000);
+    await file.writeFile(sealed);
+    await file.sync();
+  }catch(e){await fs.unlink(path).catch(()=>{});throw e;}
+  finally{await file.close();}
+  q?.onRollback(()=>fs.unlink(path));
+  return {id,locator,wrapped_key:wrap(uid,id,locator,key)};
+}
+async function migrate(db){
+  await prepare();
+  const old=await db.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='files' AND column_name='body'");
+  if(!old.rowCount)return;
+  // Older installations kept the encrypted payload in bytea. Verify each
+  // write off disk before dropping that column in the schema transaction.
+  await db.query('DECLARE migrate_files NO SCROLL CURSOR FOR SELECT user_id,id,body FROM files WHERE body IS NOT NULL');
+  while(true){
+    const {rows}=await db.query('FETCH 8 FROM migrate_files');
+    if(!rows.length)break;
+    const moved=await Promise.all(rows.map(async({user_id:uid,id,body})=>{
+      const raw=decrypt(uid+':file:'+id,body);
+      const row=await store(uid,id,raw);
+      if(!(await load(uid,row)).equals(raw))throw Error('Attachment verification failed');
+      return {...row,uid};
+    }));
+    for(const r of moved)await db.query('UPDATE files SET locator=$3,wrapped_key=$4 WHERE user_id=$1 AND id=$2',[r.uid,r.id,r.locator,r.wrapped_key]);
+  }
+  await db.query('CLOSE migrate_files');
+  await db.query('ALTER TABLE files DROP COLUMN body');
+}
+// Keep objects for all saved backups. A grace period also protects a ZIP
+// that is still being built while a receipt is removed.
+async function collect(q,uid){
+  const candidates=await q(`SELECT locator FROM unused_files WHERE user_id=$1 AND removal<now() LIMIT 100`,[uid]);
+  if(!candidates.length)return;
+  const [locked]=await q('SELECT id FROM users WHERE id=$1 FOR UPDATE SKIP LOCKED',[uid]);
+  if(!locked)return;
+  for(const {locator} of candidates){
+    const args=[uid,locator];
+    if((await q('SELECT 1 FROM files WHERE user_id=$1 AND locator=$2',args)).length){
+      await q('DELETE FROM unused_files WHERE user_id=$1 AND locator=$2',args);
+    }else if((await q('SELECT 1 FROM copy_links WHERE user_id=$1 AND locator=$2',args)).length){
+      await q("UPDATE unused_files SET removal=now()+interval '1 day' WHERE user_id=$1 AND locator=$2",args);
+    }else{
+      try{await fs.unlink(await filename(uid,locator));require('./logs').record('attachment_cleanup');}catch(e){if(e.code!=='ENOENT')throw e;}
+      await q('DELETE FROM unused_files WHERE user_id=$1 AND locator=$2',args);
+    }
+  }
+}
+module.exports={collect,store,load,read,valid,wrap,unwrap,relative,migrate,filename};

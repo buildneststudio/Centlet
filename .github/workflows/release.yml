@@ -1,0 +1,126 @@
+name: Check and release Centlet
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Validate release tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const {version} = require('./app/package.json');
+          const lock = require('./app/package-lock.json');
+          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version);
+          assert.equal(lock.version, version);
+          assert.equal(lock.packages[''].version, version);
+          NODE
+      - name: Test installation and accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/unit/*.test.cjs
+          node scripts/package.cjs source Centlet
+          docker compose -f Centlet/compose.yaml config --quiet
+          qa=(docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml)
+          trap '"${qa[@]}" down --volumes' EXIT
+          "${qa[@]}" up --build -d --wait --wait-timeout 120
+          "${qa[@]}" exec -T --user node web node < tests/integration/accounts.cjs
+          "${qa[@]}" exec -T --user node web node < tests/integration/diagnostics.cjs
+          "${qa[@]}" restart web
+          "${qa[@]}" up -d --wait --wait-timeout 120
+
+  private-installer:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private == true
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Bundle the Linux AMD64 image inside the private download
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="centlet:local-${GITHUB_SHA:0:12}"
+          git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$GITHUB_SHA"
+          cp Centlet-source.zip app/public/Centlet-source.zip
+          docker build --platform linux/amd64 -t "$image" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" ./app
+          node scripts/package.cjs "$image" Centlet
+          docker compose -f Centlet/compose.yaml config --quiet
+          docker image save --output Centlet/centlet.tar "$image"
+          zip -qr Centlet.zip Centlet
+          sha256sum Centlet.zip Centlet-source.zip > SHA256SUMS
+      - name: Prepare a draft in this private repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip SHA256SUMS
+
+  package:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.visibility == 'public'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Publish image and prepare a draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # Bundle the reviewed release commit, never files from a running installation.
+          git archive --format=zip --prefix=Centlet/ --output=Centlet-source.zip "$GITHUB_SHA"
+          cp Centlet-source.zip app/public/Centlet-source.zip
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+            --metadata-file "$RUNNER_TEMP/meta.json" -t "$image:$GITHUB_REF_NAME" ./app
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
+          node scripts/package.cjs "$image@$digest" Centlet
+          docker compose -f Centlet/compose.yaml config --quiet
+          zip -qr Centlet.zip Centlet
+          cp Centlet/compose.yaml .
+          sha256sum Centlet.zip Centlet-source.zip compose.yaml > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip compose.yaml SHA256SUMS

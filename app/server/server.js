@@ -1,0 +1,241 @@
+'use strict';
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const logs=require('./logs');
+const diagnostics=require('./diagnostics');
+const {AsyncResource}=require('node:async_hooks');
+const {pool,mac,random,limit,transaction,fail,testMail,emailAvailable,mailFromEnv}=require('./db');
+const {session,publicAuth,signIn,withCapacity,heartbeat}=require('./auth');
+const {sourceFor}=require('./source');
+const {account}=require('./ledger');
+const sites=require('./origins').configuredSites(process.env,emailAvailable,'/keys',mailFromEnv);
+const source=sourceFor(sites.remote||sites.auto?'':process.env.CENTLET_TRUSTED_PROXY);
+const tunnelSource=(sites.remote||sites.auto)&&sourceFor(process.env.CENTLET_TRUSTED_PROXY,'cf-connecting-ip');
+console.info('Centlet email:',mailFromEnv?'SMTP from .env':emailAvailable?'SMTP from private file':'local test inbox');
+console.info('Centlet access:',sites.auto?'localhost and automatic HTTPS via host Cloudflare Tunnel':
+  sites.remote?'localhost and one configured domain':sites.primary.local?'localhost only':'configured public domain only');
+const files=[
+  'index.html','closed.html','preview.html','notify-worker.js',
+  'manifest.webmanifest','assets/centlet-192.png','assets/centlet-512.png','assets/apple-touch-icon.png',
+  'assets/currency-flags.webp','assets/flag-icons.LICENSE.txt','assets/Inter-OFL.txt','assets/AGPL-3.0.txt',
+  ...['calendar','wallet','receipt','donut'].map(name=>'assets/centlet-'+name+'.webp'),
+  'css/app.css','css/account.css','css/welcome.css','css/insights.css','css/budgets.css',
+  ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
+  ...fs.readdirSync('public/assets').filter(f=>f.endsWith('.svg')).map(f=>'assets/'+f)
+];
+const assets=new Map(files.map(file=>['/'+file,fs.readFileSync(path.join('public',file))]));
+// Release images carry a snapshot of the tagged commit. Never build an
+// archive from the running server or from the operator's storage.
+const sourceZip='public/Centlet-source.zip';
+if(fs.lstatSync(sourceZip,{throwIfNoEntry:false})?.isFile()){
+  assets.set('/Centlet-source.zip',fs.readFileSync(sourceZip));
+  assets.set('/index.html',Buffer.from(assets.get('/index.html').toString().replace('<!-- source-download -->',
+    '<a href="/Centlet-source.zip" download>Source code</a>')));
+}
+const mime={'.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.html':'text/html'};
+const publicPaths=new Set(['signup','reset','login','verify','finish','factor-login']);
+// Aggregate only fixed labels. Never log cookies, bodies, raw URLs or identities.
+const counters=new Map();
+function observe(action,res){
+  action=logs.route(action);
+  const began=performance.now();
+  res.setHeader('X-Request-Id',logs.current().requestId);
+  res.once('close',AsyncResource.bind(()=>{
+    const status=res.writableFinished?res.statusCode:499;
+    const key=action+'-'+status,duration=Math.ceil(performance.now()-began);
+    logs.request(action,status,duration,res.logOutcome,res.logCode);
+    const row=counters.get(key)||{action,status,count:0,over2s:0,maxMs:0,totalMs:0};
+    row.count++;
+    row.totalMs+=duration;
+    if(duration>2000)row.over2s++;
+    row.maxMs=Math.max(row.maxMs,duration);
+    counters.set(key,row);
+  }));
+}
+let windowStart=performance.now();
+function summary(){
+  const windowSeconds=Math.max(1,Math.round((performance.now()-windowStart)/1000));
+  windowStart=performance.now();
+  const requests=[];
+  for(const {totalMs,...row} of counters.values()){
+    row.avgMs=Math.round(totalMs/row.count);
+    requests.push(row);
+    logs.record('requests','info',{...row,windowSeconds});
+  }
+  if(requests.length)console.info(JSON.stringify({windowSeconds,requests}));
+  counters.clear();
+}
+const summaryTimer=setInterval(summary,60000).unref();
+function send(res,status,data){
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
+  res.end(JSON.stringify(data));
+}
+// A download link is a single-use lookup, bound to the same unlocked
+// session. It cannot authorize access on its own.
+const downloads=new Map();
+setInterval(()=>{for(const [key,v] of downloads)if(v.expires<Date.now())downloads.delete(key);},15000).unref();
+let savingBytes=0;
+async function api(req,res,site){
+  const {nameOf,cookiePath}=site;
+  const action=req.url.slice('/cloud-api/'.length);
+  const type=action==='copy-part'?'application/octet-stream':'application/json';
+  const native=req.method==='GET'&&/^(?:zip|logs)\/[a-f0-9]{64}$/.test(action);
+  observe(native?(action.startsWith('logs/')?'archive_download':'zip-download'):action,res);
+  if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')fail('Invalid request.',403);
+  if(!native&&(req.method!=='POST'||req.headers.origin!==site.url.origin||req.headers['x-centlet']!=='1'||req.headers['content-type']!==type))fail('Invalid request.',403);
+  if(action==='config')return send(res,200,{test:testMail});
+  const cookies=[];
+  const incoming=(req.headers.cookie||'').split(';').map(c=>c.trim());
+  // Keep sessions, recovery and pending 2FA credentials isolated per automatic hostname.
+  const cookieKey=site.automatic?value=>mac('site:'+site.url.origin+'|'+value):mac;
+  const read=name=>cookieKey(incoming.find(c=>c.startsWith(nameOf(name)+'='))?.split('=')[1]||'');
+  if(native){
+    const item=downloads.get(action);
+    if(!item||item.expires<Date.now()||item.sid!==read('session'))fail('Request a new download.',404);
+    downloads.delete(action);
+    if(item.ids){
+      const owner=await transaction(q=>session(q,item,'log-download',{},diagnostics.authorize));
+      return diagnostics.download(res,owner,item.ids);
+    }
+    const info=await transaction(q=>session(q,item,'copy-download',{id:item.id},account));
+    return require('./copies').download(res,item.account,item.id,info,item.include);
+  }
+  const flow=req.headers['x-centlet-step'];
+  const attempts=incoming.map(c=>c.split('=')[0]).filter(k=>k.startsWith(nameOf('otp-')))
+    .map(k=>k.slice(nameOf('').length)).filter(k=>/^otp-[0-9a-f]{24}$/.test(k));
+  const pendingName=action==='factor-login'&&/^[0-9a-f]{64}$/.test(flow)?'otp-'+flow.slice(0,24):'pending';
+  const ctx={sid:read('session'),pending:read(pendingName),account:req.headers['x-account'],flow,cookieKey,
+    cookie:(name,value,ttl)=>cookies.push(nameOf(name)+'='+value+'; Path='+cookiePath+'; Max-Age='+ttl+'; HttpOnly; Secure; SameSite=Strict')};
+  // Keep a bounded set of in-progress sign-ins. A successful sign-in
+  // replaces the browser session and ends every other pending sign-in.
+  ctx.clearAttempts=keep=>{
+    for(const name of attempts.slice(0,Math.max(0,attempts.length-keep)))ctx.cookie(name,'',0);
+  };
+  const isPublic=publicPaths.has(action);
+  const max=action==='copy-part'?1048576:action==='save'?80*1024*1024:isPublic?4096:action==='log-download'?300000:65536;
+  const size=Number(req.headers['content-length']);
+  if(!Number.isInteger(size)||size<=0||size>max)fail('Request too large.',413);
+  if(isPublic)await limit('auth-ip:'+(site===sites.remote||site.automatic?tunnelSource:source)(req),100,600);
+  if(action==='copy-part')await limit('upload:'+ctx.sid,3000,60);
+  if(action.startsWith('log-'))await limit('diagnostics:'+ctx.sid,60,60);
+  if(action==='copy-download')await limit('download:'+ctx.sid,60,60);
+  if(action==='save'){
+    if(!ctx.account||!(await pool.query('SELECT 1 FROM sessions WHERE token=$1 AND user_id::text=$2 AND NOT locked',[ctx.sid,ctx.account])).rowCount)fail('Session expired.',401);
+    await limit('save:'+ctx.sid,120,60);
+    if(savingBytes+size>96*1024*1024)fail('Uploads are busy. Please retry shortly.',503);
+    savingBytes+=size;
+  }
+  try{return await processBody(req,res,action,isPublic,ctx,cookies);}
+  finally{if(action==='save')savingBytes-=size;}
+}
+async function processBody(req,res,action,isPublic,ctx,cookies){
+  let b;
+  try{
+    const parts=[];
+    for await(const chunk of req)parts.push(chunk);
+    const body=Buffer.concat(parts);
+    if(action==='copy-part')b={id:req.headers['x-copy'],offset:Number(req.headers['x-offset']),data:body};
+    else b=JSON.parse(body.toString());
+  }catch{fail();}
+  if(!b||typeof b!=='object'||Array.isArray(b))fail();
+  if(action==='poll'||action==='active')return send(res,200,await heartbeat(ctx,action));
+  const controller=new AbortController();
+  res.once('close',()=>controller.abort());
+  if(res.destroyed)fail('Request cancelled.',408);
+  if(action.startsWith('log-')){
+    const owner=await transaction(q=>session(q,ctx,action,b,diagnostics.authorize));
+    const result=await diagnostics.action(owner,action,b);
+    if(action!=='log-download')return send(res,200,result);
+    if(downloads.size>=4096||[...downloads.values()].filter(d=>d.ids).length>=64)fail('Downloads busy. Try again shortly.',503);
+    const path='logs/'+random();
+    downloads.set(path,{sid:ctx.sid,account:owner.uid,ids:b.ids,expires:Date.now()+30000});
+    return send(res,200,{path});
+  }
+  const data=action==='login'?await signIn(ctx,b,controller.signal):await withCapacity(action,()=>{
+    if(res.destroyed)fail('Request cancelled.',408);
+    return transaction(q=>isPublic?publicAuth(q,ctx,action,b):session(q,ctx,action,b,account));
+  },controller.signal);
+  if(action==='copy-download'){
+    if(downloads.size>=4096)fail('Downloads busy. Try again shortly.',503);
+    const path='zip/'+random();
+    downloads.set(path,{sid:ctx.sid,account:ctx.account,id:b.id,include:b.include===true,expires:Date.now()+30000});
+    return send(res,200,{path});
+  }
+  if(ctx.flowChanged)res.setHeader('X-Centlet-Step',ctx.flow);
+  if(cookies.length)res.setHeader('Set-Cookie',cookies);
+  if(action==='unlock'&&(data.wrong||data.signedOut))res.logOutcome='denied';
+  else if(action==='login'&&data.needsFactor)res.logOutcome='factor_required';
+  else if(data?.signedIn)res.logOutcome=data.recovered?'recovered':'signed_in';
+  else if(data?.signedOut)res.logOutcome='signed_out';
+  send(res,200,data);
+}
+// Leave a grace interval beyond the advertised keep-alive window for a
+// client already reusing a connection near its idle deadline.
+const server=http.createServer({requestTimeout:60000,headersTimeout:12000,
+  keepAliveTimeout:25000,keepAliveTimeoutBuffer:5000},async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
+  const pathname=req.url.split('?',1)[0];
+  const frames=pathname==='/preview.html'?"frame-src blob:; ":"";
+  res.setHeader('Content-Security-Policy',frames+"default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+  try{
+    if(req.url==='/health'){await pool.query('SELECT 1 FROM users LIMIT 0');return send(res,200,{ok:true});}
+    const {primary}=sites;
+    if(primary.local&&req.headers.host==='127.0.0.1:'+primary.url.port&&req.method==='GET'&&pathname==='/'&&
+       !req.headers['cf-ray']&&!req.headers['x-forwarded-proto']){
+      res.writeHead(302,{Location:primary.url.origin+'/'});return res.end();
+    }
+    const site=sites.match(req.headers,req.socket.remoteAddress);
+    if(!site&&primary.local&&pathname==='/'&&req.method==='GET'&&req.headers['cf-ray']&&sites.fromHost(req.socket.remoteAddress)){
+      const message=req.headers['x-forwarded-proto']!=='https'?'Open this address over HTTPS.':
+        !emailAvailable?'Centlet is reachable. The server owner must configure SMTP in .env and restart Centlet before public sign-in.':
+        sites.auto?'Centlet is reachable. Preserve the public hostname in Cloudflare and leave HTTP Host Header empty.':
+        'Centlet is reachable. Check the configured domain or local-only setting on the server.';
+      res.writeHead(403,{'Content-Type':'text/plain; charset=utf-8'});
+      return res.end(message);
+    }
+    if(!site)fail('Use the configured Centlet address.',403);
+    if(!site.local)res.setHeader('Strict-Transport-Security','max-age=31536000');
+    if(req.url.startsWith('/cloud-api/'))return await logs.trace(async()=>{
+      try{return await api(req,res,site);}
+      catch(error){
+        if(!error.status)logs.record('unhandled_request','error',{error,outcome:'failed'});
+        throw error;
+      }
+    });
+    const file=pathname==='/'?'/index.html':pathname;
+    if(req.method!=='GET'||!assets.has(file))fail('Not found',404);
+    if(file==='/Centlet-source.zip'){
+      res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="Centlet-source.zip"'});
+      return res.end(assets.get(file));
+    }
+    // Keep the HTML that boots Centlet intact through proxies. Leave scripts,
+    // styles, API responses and downloads eligible for transport compression.
+    if(file.endsWith('.html'))res.setHeader('Cache-Control','private, no-store, no-transform');
+    const type=mime[path.extname(file)];
+    res.writeHead(200,{'Content-Type':type.startsWith('image/')?type:type+'; charset=utf-8'});
+    res.end(assets.get(file));
+  }catch(e){
+    res.logCode=e.code;
+    if(!e.status&&!res.hasHeader('X-Request-Id'))logs.record('unhandled_request','error',{error:e});
+    if(res.headersSent)return res.destroy();
+    if(!e.status)console.error('Request failed');
+    if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Unable to complete this request. Please retry.'});
+  }
+});
+server.on('error',error=>{
+  logs.record('runtime_failure','fatal',{error});process.emit('SIGTERM');process.exitCode=1;
+});
+server.listen(Number(process.env.CENTLET_LISTEN_PORT||4175));
+module.exports.close=async()=>{
+  await new Promise(resolve=>server.close(resolve));
+  clearInterval(summaryTimer);
+  summary();
+  await pool.end();
+};

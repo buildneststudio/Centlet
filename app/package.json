@@ -1,0 +1,19 @@
+{
+  "name": "centlet",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "test": "node --test ../tests/unit/*.test.cjs"
+  },
+  "dependencies": {
+    "@zxcvbn-ts/core": "4.3.0",
+    "@zxcvbn-ts/language-common": "4.2.0",
+    "nodemailer": "10.6.6",
+    "otpauth": "9.6.0",
+    "pg": "8.23.1",
+    "qrcode": "1.5.4",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1"
+  }
+}

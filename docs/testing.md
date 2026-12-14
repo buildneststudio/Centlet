@@ -1,0 +1,57 @@
+# Testing Centlet
+
+[Back to setup](../README.md) · [Self-hosting guide](self-hosting.md)
+
+These checks are for developers. Running the app requires none of these steps. Run commands from the project folder and keep test projects separate from real accounts.
+
+## Unit and installer tests
+
+With Node.js 24 installed, run `node --test tests/unit/*.test.cjs` in the project folder. These checks use in-memory fixtures and temporary directories. They cover the ledger, dates, budgets, settings, logging, and the contents of both installers. No database or npm install is required.
+
+## Accounts and browser
+
+Use a new PowerShell window for the following commands. The separate project name, key directory and port keep the test data away from the default installation.
+
+```powershell
+$env:CENTLET_PORT = '4195'
+$env:CENTLET_PUBLIC_ORIGIN = 'http://localhost:4195'
+$env:CENTLET_TUNNEL_ORIGIN = ''
+$env:SMTP_HOST = $env:SMTP_FROM = $env:SMTP_USER = $env:SMTP_PASSWORD = ''
+$env:TELEGRAM_ACCOUNT_EMAIL = $env:TELEGRAM_CHAT_ID = $env:TELEGRAM_BOT_TOKEN = ''
+$env:CENTLET_KEYS = "$env:USERPROFILE\.centlet\centlet-check"
+$env:CENTLET_TRUSTED_PROXY = ''
+$env:CENTLET_STORAGE = "$env:TEMP/centlet-check-storage"
+$env:CENTLET_LOG_ADMIN_ID = [guid]::NewGuid().ToString()
+New-Item -ItemType Directory -Force -Path "$env:CENTLET_KEYS/app","$env:CENTLET_KEYS/admin"
+docker compose -p centlet-check up -d --build --wait --remove-orphans
+Get-Content -Raw -Encoding utf8 tests/integration/accounts.cjs | docker compose -p centlet-check exec -T --user node web node
+Get-Content -Raw -Encoding utf8 tests/integration/diagnostics.cjs | docker compose -p centlet-check exec -T --user node web node
+Get-Content -Raw -Encoding utf8 tests/load/logging.cjs | docker compose -p centlet-check exec -T --user node web node
+```
+
+The startup and reminder processes share the web container. The account suite checks email verification, password rules, optional 2FA, recovery codes, session revocation, account isolation, conflicting saves, scheduled retention, archive integrity and late attachment recovery. Set `-e TEST_RECORDS=100100` before `--user node` in the integration command for a larger transaction fixture.
+
+The diagnostic integration suite uses disposable accounts, including the temporary administrator ID above. It checks scope, locked sessions, archive selection, pagination, audit rollback, role permissions and the DEBUG switch. For a second run without a designated administrator, clear the environment override and recreate the QA web container. Use a new UUID for each administrator run.
+
+The logging load suite writes 100,000 synthetic events into a temporary directory in the test mount. It verifies counts, rotation, selected gzip and active files, link rejection and simulated notification results. One storage warning is expected during the link test. The measurement covers the logging component alone. The separate account workload below exercises more of the application.
+
+For the optional browser suite, install Microsoft Edge and make Playwright available to Node. Keep the isolated site running on `http://localhost:4195` and run `node tests/e2e/browser.cjs`. It creates synthetic accounts and checks receipts, previews, diagnostic selections, date controls, archive downloads, delayed responses, interrupted saves and stale tabs.
+
+When finished, remove only the disposable project with `docker compose -p centlet-check down --volumes`. Delete only its generated `%USERPROFILE%\.centlet\centlet-check` folder and close the PowerShell window to discard temporary settings.
+
+## Optional capacity test
+
+Use a fresh terminal and a Docker Compose version that supports `!override` and `!reset`. This resource-intensive run creates its own database and keys and publishes no ports. The tests generate synthetic users and records. Run it on a machine with spare capacity.
+
+```sh
+docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml up -d --build --wait --remove-orphans
+docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml exec -T --user node web node /qa/run.cjs
+```
+
+The runner checks a population of 100,000 test accounts, session lookups, sign-ins, concurrent edits and mixed traffic. The population size measures stored users. Interpret it separately from simultaneous sign-ins, error rates and response times. Some tests exercise server functions directly and omit the HTTP rate limiter. A local run cannot establish a public deployment’s maximum user count.
+
+Clean up only the capacity project after reviewing its output.
+
+```sh
+docker compose -p centlet-capacity -f compose.yaml -f tests/load/compose.yaml down --volumes
+```
