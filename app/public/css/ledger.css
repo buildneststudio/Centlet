@@ -1,11 +1,10 @@
 /* Lists grow with the document. The shell provides the same bottom fade and dock clearance as Home. */
-.entry-batch {display:grid;grid-template-columns:minmax(0,1fr);content-visibility:auto;contain-intrinsic-height:auto calc(var(--batch) * var(--batch-height,60px))}
+.entry-batch {display:grid;grid-template-columns:minmax(0,1fr);content-visibility:auto;contain-intrinsic-height:auto calc(var(--batch) * var(--row))}
 .entry-batch+.entry-batch,.group-heading+.group-heading {border-top:1px solid var(--hair)}
 .entry-list {min-width:0}
-.group-heading {--tint:var(--blue);min-height:max(59px,3.55em);gap:13px}
-.group-heading .entry-meta,.payment-row .entry-meta {font-size:max(.78em,12px);margin-top:4px}
+.group-heading {--tint:var(--blue)}
 .group-heading .entry-amount {min-width:7em}
-.group-share {width:clamp(155px,23%,275px);display:grid;grid-template-columns:1fr 4.5em;align-items:center;gap:6px;color:var(--muted);text-align:right;font-size:.82em;font-variant-numeric:tabular-nums}
+.group-share {width:clamp(155px,23%,275px);display:grid;grid-template-columns:1fr 4.5em;align-items:center;gap:6px;color:var(--muted);text-align:right;font-size:var(--list-meta);font-variant-numeric:tabular-nums}
 .group-share .meter,.history-progress .meter {display:block;height:6px;background:var(--track);border-radius:9px;overflow:hidden}
 .group-share .meter span,.history-progress .meter span {display:block;height:100%;border-radius:inherit;background:var(--tint)}
 .group-share .meter span {min-width:2px}
@@ -14,15 +13,8 @@
   margin-inline:calc(-1 * var(--gutter));padding:clamp(11px,1.8svh,24px) var(--gutter) 0;
   display:flow-root
 }
-.records {--batch-height:max(72px,4.25em)}
-@media(min-width:901px) and (min-height:821px){
-  .ledger-panel {--batch-height:calc(var(--row) * 1.42)}
-}
 @media(max-width:900px){
   .ledger-controls {display:grid;padding-block:10px}
-}
-@media(max-width:640px){
-  .records {--batch-height:65px}
 }
 @media(min-height:560px){
   .ledger-controls {
@@ -36,7 +28,7 @@
   :is(.records,.ledger-panel) :is(.entry-row,.group-heading) {scroll-margin-top:calc(190px + env(safe-area-inset-top))}
 }
 .ledger-detail {
-  --batch-height:max(56px,3.5em);padding:0 var(--gutter) 14px;font-size:var(--fs);min-width:0;
+  padding:0 var(--gutter) 14px;font-size:var(--fs);min-width:0;
   display:block;min-height:var(--work-height,65svh)
 }
 .ledger-detail .ledger-back {
@@ -55,7 +47,6 @@
 .ledger-detail .month-ring {width:min(100%,clamp(155px,20svh,203px))}
 .ledger-detail .dial-copy small {text-transform:none;letter-spacing:0}
 .ledger-detail h1 {margin:0;display:flex;align-items:center;font-size:1.3em;gap:11px;letter-spacing:-.035em;overflow-wrap:anywhere}
-.ledger-detail h1 .entry-icon {font-size:.65em}
 .ledger-detail .focus-balance,.history-facts,.history-next span {font-size:max(13px,.87em);color:var(--muted);margin-top:.43em;line-height:1.4}
 .focus-amount {font-size:clamp(26px,2.3vw,36px);font-weight:740;letter-spacing:-.042em;margin-top:.35em;line-height:1.18;overflow-wrap:anywhere}
 .ledger-detail .focus-change {margin-top:.54em;font-size:.88em}
@@ -63,9 +54,8 @@
 .focus-list .panel-header {gap:12px;margin:0;min-height:38px;flex-wrap:wrap}
 .focus-list h2 {font-size:1.1em}
 .focus-list .unit {margin-left:auto;font-size:.84em}
-.payment-row {padding:6px 4px;min-height:var(--batch-height);scroll-margin-top:115px}
-.payment-row .date-tile {width:2.8em;height:2.9em;gap:2px}
-.payment-row .row-chevron,.payment-files .icon {width:16px;height:16px;flex:none;color:var(--muted)}
+.payment-row {scroll-margin-top:115px}
+.payment-files .icon {width:16px;height:16px;flex:none;color:var(--muted)}
 .payment-files {display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:.83em}
 .history-tools,.history-next {display:flex;align-items:center;gap:12px}
 .history-tools .icon-button {width:40px;height:40px;background:var(--soft)}
@@ -82,7 +72,8 @@
 .history-progress .month-line {font-size:.82em}
 .history-year {display:grid;grid-template-columns:minmax(0,1fr)}
 .history-year h3 {position:sticky;top:calc(60px + env(safe-area-inset-top));z-index:1;color:var(--muted);display:flex;justify-content:space-between;margin:0;background:var(--surface);font-size:.85em;font-weight:600;padding:10px 4px;border-bottom:1px solid var(--border)}
-.history-mark {display:grid;place-items:center;flex:none;border-radius:50%;width:2.1em;height:2.1em;color:var(--incoming);background:color-mix(in srgb,currentColor 10%,transparent)}
+.history-mark {display:grid;place-items:center;flex:none;border-radius:50%;width:var(--tile);height:var(--tile);color:var(--incoming);background:color-mix(in srgb,currentColor 10%,transparent)}
+.history-mark .icon {width:var(--glyph);height:var(--glyph)}
 .history-mark.review,.payment-row .price-change {color:var(--blue)}
 .editor-context {display:flex;align-items:center;gap:6px;margin:0;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
 .form-stack .linked-category {background:var(--soft);cursor:default;gap:6px;justify-content:flex-start}
@@ -106,7 +97,6 @@
 }
 @media(max-width:640px){
   .group-share {display:none}
-  .group-heading {gap:8px;padding-inline:4px}
   .group-heading .entry-amount {min-width:auto}
   .ledger-detail {--gutter:13px;padding-inline:var(--gutter);font-size:15px}
   .ledger-detail .category-focus {grid-template-columns:minmax(0,1fr);gap:4px;padding:6px 0 16px}
@@ -115,8 +105,7 @@
   .ledger-detail .dial-copy :is(small,span) {font-size:12px}
   .ledger-detail h1 {font-size:18px;gap:8px}
   .ledger-detail .focus-amount {font-size:25px}
-  .ledger-detail .payment-row {gap:7px;font-size:14px;padding-inline:0}
-  .ledger-detail .payment-row .entry-amount {max-width:42%;overflow-wrap:anywhere;white-space:normal}
+  :where(.entry-row,.group-heading) .entry-amount {max-width:45%;overflow-wrap:anywhere;white-space:normal}
   .history-tools {gap:8px}
   .history-next .btn {padding-inline:12px}
   .ledger-detail .history-next {gap:8px}

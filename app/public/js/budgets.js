@@ -86,7 +86,7 @@
     return list.sort((a,b)=>b.amount-a.amount);
   }
 
-  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask,categoryLink}){
+  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask,categoryLink,categoryName}){
     const store=window.CentletStore;
     const currentMonth=()=>store.localDate().slice(0,7);
     const monthName=m=>store.parseDate(m+'-01').toLocaleString('en',{month:'long',year:'numeric'});
@@ -130,7 +130,6 @@
         ${metric('target','Budget',limit||null,button(limit,'monthly budget'))}
         ${state().incomeEnabled?metric('wallet','Remaining',report.income-report.total):''}</div>`;
     }
-    const categoryName=row=>`${icon(row.icon)}<span class="label" title="${esc(row.name)}">${esc(row.name)}</span>`;
     function rowAction(row,editable){
       if(!editable||row.legacy)return 'disabled';
       const title=esc((row.limit?'Edit':'Set')+' budget for '+row.name);

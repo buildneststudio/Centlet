@@ -10,10 +10,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/buildneststudio/Centlet/actions/workflows/release.yml"><img src="https://github.com/buildneststudio/Centlet/actions/workflows/release.yml/badge.svg?branch=main" alt="Build status"></a>
-  <a href="https://github.com/buildneststudio/Centlet/releases/latest"><img src="https://img.shields.io/github/v/release/buildneststudio/Centlet?color=2563eb&amp;label=release" alt="Latest release"></a>
-  <a href="https://github.com/buildneststudio/Centlet/pkgs/container/centlet"><img src="https://img.shields.io/badge/Docker-GHCR-2563eb?logo=docker&amp;logoColor=white" alt="Docker image on GHCR"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-16a34a" alt="AGPL v3 license"></a>
+  <a href="https://github.com/buildneststudio/Centlet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/buildneststudio/Centlet/release.yml?branch=main&amp;label=build&amp;logo=githubactions&amp;logoColor=white" alt="Build status on main"></a>
+  <a href="https://github.com/buildneststudio/Centlet/releases/latest"><img src="https://img.shields.io/github/v/release/buildneststudio/Centlet?label=release&amp;color=1063c8" alt="Latest release"></a>
+  <a href="https://github.com/buildneststudio/Centlet/pkgs/container/centlet"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fbuildneststudio%2FCentlet%2Fcentlet&amp;query=%24.downloadCount&amp;label=image%20downloads&amp;color=0969c3&amp;logo=docker&amp;logoColor=white" alt="Container image downloads on GHCR"></a>
+  <a href="https://github.com/buildneststudio/Centlet/releases"><img src="https://img.shields.io/github/downloads/buildneststudio/Centlet/total?label=release%20downloads&amp;color=7151c7&amp;logo=github&amp;logoColor=white" alt="Release file downloads"></a>
+  <a href="https://github.com/buildneststudio/Centlet/stargazers"><img src="https://img.shields.io/github/stars/buildneststudio/Centlet?style=flat&amp;label=%E2%98%85%20stars&amp;color=986800" alt="GitHub stars"></a>
+  <br>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Docker%20Compose-1063c8?logo=docker&amp;logoColor=white" alt="Docker Compose"></a>
+  <a href="https://github.com/buildneststudio/Centlet/pkgs/container/centlet"><img src="https://img.shields.io/badge/Linux%20%C2%B7%20AMD64%20%2F%20ARM64-394454?logo=linux&amp;logoColor=white" alt="Linux · AMD64 / ARM64"></a>
+  <a href="compose.yaml"><img src="https://img.shields.io/badge/PostgreSQL%2017-326794?logo=postgresql&amp;logoColor=white" alt="PostgreSQL 17"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL--3.0-157363?logo=gnu&amp;logoColor=white" alt="AGPL-3.0"></a>
 </p>
 
 <p align="center">

@@ -20,10 +20,9 @@
 .budget-percent,.budget-add {display:inline-flex;gap:6px;align-items:center;justify-content:center;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:450}
 .budget-percent .usage-ring {stroke-linecap:butt;width:1.33em;height:1.33em;stroke-width:15;flex:none}
 .budget-percent .usage-ink {stroke:var(--green)}
-.budget-legend {--budget-row:clamp(34px,4.3svh,49px);--budget-columns:1.48em minmax(0,1fr) 5.5em minmax(4.5em,23%)}
-.budget-legend .panel-header {margin-bottom:.25em}
+.budget-legend {--budget-columns:var(--tile) minmax(0,1fr) 5.5em minmax(5.35em,23%);max-height:none;overflow:visible}
 .budget-legend .legend-row,.budget-head {
-  min-height:var(--budget-row);display:grid;grid-template-columns:var(--budget-columns);align-items:center;gap:.45em
+  display:grid;grid-template-columns:var(--budget-columns);align-items:center;gap:var(--list-gap);font-size:var(--list-size)
 }
 /* Give labels and values the same grid width, including on systems that
    reserve space for a native scrollbar. Keep its thumb clear of amounts. */
@@ -32,12 +31,11 @@
 .budget-head span:first-child {grid-column:span 2}
 .budget-head span:nth-child(2),.budget-legend .share {text-align:center}
 .budget-head span:last-child {text-align:right}
-.budget-head span {font-size:.78em;font-weight:500}
-.budget-scroll {max-height:calc(var(--budget-row)*5);overflow-y:auto;scrollbar-gutter:stable;margin-inline-end:-7px;padding-inline-end:7px}
-.budget-scroll .legend-row {font-size:inherit}
+.budget-head span {font-size:var(--list-meta);font-weight:500}
+.budget-scroll {max-height:calc(var(--row)*5);overflow-y:auto;scrollbar-gutter:stable;margin-inline-end:-7px;padding-inline-end:7px}
 .budget-scroll .legend-row:focus-visible {outline-offset:-2px}
 .budget-scroll .legend-row[aria-pressed=true] {box-shadow:none}
-.budget-legend .budget-percent,.budget-legend .share {font-size:.87em}
+.budget-legend .budget-percent {font-size:var(--list-meta)}
 .budget-legend .legend-row .budget-add .icon {width:1.18em;height:1.18em;color:var(--blue)}
 .budget-edit {display:inline-grid;place-items:center;color:var(--blue);width:30px;height:30px;border-radius:10px;vertical-align:middle}
 .budget-edit:hover {background:var(--blue-soft)}
@@ -91,13 +89,13 @@
 .budget-heading ~ .ins-plot [data-ins-mark]:is(:focus-visible,:hover) circle:last-child {fill:color-mix(in srgb,var(--blue) 13%,transparent)}
 .ins-key .guide:before {border:0;height:2px;background:repeating-linear-gradient(90deg,var(--c) 0 6px,transparent 6px 11px)}
 .budget-table {min-width:0}
-.budget-table .ins-row {grid-template-columns:minmax(0,1.65fr) 1fr .88fr 1fr;letter-spacing:-.015em}
+.budget-table .ins-row {grid-template-columns:minmax(0,2.2fr) 1fr .88fr 1fr;letter-spacing:-.015em}
 .budget-table .ins-row>span:nth-child(3) {text-align:center}
 .budget-row:disabled,.budget-legend button:disabled {cursor:default;opacity:1}
 .budget-row .budget-percent {font-size:.92em;gap:4px}
 .budget-name {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:7px;row-gap:2px}
-.budget-name .label {font-weight:550;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.budget-name .icon {grid-row:span 2;color:var(--tint);width:1.28em;height:1.28em;stroke-width:2.1}
+.budget-name .label {font-weight:650;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.budget-name:has(small) .entry-icon {grid-row:span 2}
 .budget-limit .icon {display:block;margin-left:auto;color:var(--blue);width:1.25em;height:1.25em}
 .budget-row small {display:block;font-size:12px;font-weight:450;line-height:1.2}
 .budget-limit small {color:var(--muted)}
@@ -112,17 +110,11 @@
   .budget-table .budget-row {min-height:52px}
 }
 @media(min-width:901px) and (max-height:820px) {
-  .budget-legend {--budget-row:clamp(31px,4.4svh,36px)}
   .budget-ready .chart-area {padding-top:24px}
 }
 @media(max-width:900px){
   .budget-toggle {left:0}
   .budget-ready .chart-area {padding-top:28px}
-  .budget-legend {--budget-row:44px;--budget-columns:1.45em minmax(0,1fr) 4.85em minmax(4.4em,23%)}
-  .budget-legend .panel-header {display:flex;min-height:28px;margin:4px auto}
-  .budget-legend h2 {font-size:1.14em}
-  .budget-legend .legend-row,.budget-head {gap:.32em}
-  .budget-legend .label {font-size:.94em}
   .spending .budget-ready .metrics {gap:6px}
   .spending .budget-ready .metric {display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 0 6px}
   .spending .budget-ready .metric span {font-size:clamp(12px,3.3vw,15px);gap:4px;min-height:20px;font-weight:530;color:var(--muted)}
@@ -131,13 +123,15 @@
   .spending .budget-ready .budget-edit {width:23px;margin-right:-5px}
 }
 @media(max-width:560px){
+  .budget-legend {--budget-columns:var(--tile) minmax(0,1fr) 4.5em minmax(4.8em,23%);--list-gap:6px}
+  .budget-head span {font-size:.6875rem}
   .budget-heading {flex-wrap:wrap}
-  .budget-table .ins-row {grid-template-columns:minmax(0,1.55fr) 1fr .85fr 1fr;gap:4px}
+  .budget-table .ins-row {gap:4px}
   .budget-name {column-gap:4px}
   .budget-row .budget-percent {font-size:12px}
 }
 @media(max-width:420px){
-  .budget-table .ins-row {grid-template-columns:minmax(0,1fr) 60px minmax(0,.66fr);grid-template-areas:"name used spent" "name used limit";row-gap:2px}
+  .budget-table .ins-row {grid-template-columns:minmax(0,1fr) 56px minmax(0,.61fr);grid-template-areas:"name used spent" "name used limit";row-gap:2px}
   .budget-table .ins-columns {grid-template-areas:"name used spent"}
   .budget-table .ins-columns>span:nth-child(2) {display:none}
   .budget-name {grid-area:name}
@@ -152,12 +146,9 @@
   .budget-limit.unset + .budget-percent {display:none}
 }
 @media(max-width:380px){
-  .budget-legend {--budget-columns:1.3em minmax(0,1fr) 4.7em 4.3em;padding-inline:11px}
-  .budget-legend .budget-percent {gap:3px}
-  .budget-legend .legend-row .label {font-size:13px}
-  .budget-head span {font-size:11px}
-  .budget-name .icon {display:none}
-  .budget-name {grid-template-columns:minmax(0,1fr)}
+  .budget-legend {--budget-columns:var(--tile) minmax(0,1fr) 2.6rem 4.75em;--list-gap:4px}
+  .budget-legend .budget-percent {flex-direction:column;gap:2px}
+  .budget-legend .legend-row .label {white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
   .insights:has([data-report-tab=budget]) .ins-tabs button {padding-inline:clamp(2px,6vw - 17.5px,4px);letter-spacing:-.03em}
   .budget-metrics .metric > span > .icon {display:none}
 }

@@ -61,7 +61,7 @@
   const receipts = window.CentletReceipts;
   const ledgerViews=window.createLedgerViews({icon,esc,store,number,money,category,formatDate,frequencyLabel,receipts,remaining});
   const pickers = window.createPickers({store,icon,esc,formatDate});
-  const budgets=window.CentletBudgets.create({state,icon,esc,number,money,unit,pickers,render:renderKeepingLegend,notify,amountError,ask,categoryLink});
+  const budgets=window.CentletBudgets.create({state,icon,esc,number,money,unit,pickers,render:renderKeepingLegend,notify,amountError,ask,categoryLink,categoryName});
   const monthly=window.createMonthly({state,icon,esc,number,money,band,openDialog,openCategory});
   const reminders = window.createReminders({store,esc,icon,notify,render,openDialog,upcomingItems,upcomingRow,topbarPopover,
     openItem:(action,id)=> action==='subscription-detail' ? subscriptionDetail(id) : debtDetail(id)});
@@ -232,8 +232,7 @@
     return `<button class="entry-row ${compact ? 'compact-row' : ''}" ${action}>
       <span class="entry-icon" style="--tint:${color}">${icon(cat.icon)}</span>
       <span class="entry-copy"><span class="entry-title">${esc(item.description?.split('\n')[0] || cat.name)}${sample && compact?'<small class="sample-label">Sample</small>':''}${item.attachments?.length ? icon('paperclip') : ''}</span>
-      ${compact ? '' : `<span class="entry-meta">${esc(cat.name)}${suffix}</span>`}</span>
-      ${compact ? `<time datetime="${esc(item.date)}">${shortDate(item.date)}</time>` : ''}
+      ${compact ? `<time class="entry-meta" datetime="${esc(item.date)}">${shortDate(item.date)}</time>` : `<span class="entry-meta">${esc(cat.name)}${suffix}</span>`}</span>
       <span class="entry-amount ${incoming?'cash-in':'cash-out'}"><span class="flow-label">${incoming?'Incoming':'Outgoing'} </span>${icon(incoming?'incoming':'outgoing','flow-arrow')}${number(item.amount)}
         ${compact ? '' : `<span class="entry-meta">${shortDate(item.date)}</span>`}</span></button>`;
   }
@@ -341,10 +340,13 @@
     return `<div class="metrics">${pairs.map(([glyph,label,value]) => `<div class="metric">
       <span>${icon(glyph)}${label}</span><strong style="--digits:${number(value).length}">${number(value)}</strong></div>`).join('')}</div>`;
   }
+  function categoryName(row) {
+    return `<span class="entry-icon">${icon(row.icon)}</span><span class="label" title="${esc(row.name)}">${esc(row.name)}</span>`;
+  }
   function legend(report, selection) {
     const rows = report.slices.map((slice, i) =>
       `${!chart?'<div class="spending-line">':''}<button class="legend-row" style="--tint:${slice.color}" data-action="slice" data-index="${i}" aria-pressed="${slice === selection}">
-        ${icon(slice.icon)}<span class="label" title="${esc(slice.name)}">${esc(slice.name)}</span>
+        ${categoryName(slice)}
         <span class="share">${chart === 2 ? slice.amount + ' open' : (slice.amount / report.total * 100).toFixed(1) + '%'}</span>
         <b>${number(slice.balance ?? slice.amount)}</b>
       </button>${!chart?categoryLink(slice)+'</div>':''}`).join('');
@@ -394,7 +396,7 @@
     const noActivity=activityQuery||activityCategory||activityType!=='all'||(!onHome&&expenseTab!=='all')
       ?'No matches. Try another search or clear your filters.':'Add your first entry to see this month’s activity.';
     const filters = [['all','All activity'],['expense','Expenses'],['income','Income'],['debt','Debt payments']];
-    return `<section class="panel list-panel activity-panel ${onHome ? '' : 'ledger-panel'} ${expanded ? 'expanded' : ''}">
+    return `<section class="panel list-panel activity-panel ${onHome ? '' : 'ledger-panel'} ${expanded ? 'expanded' : 'preview-list'}">
       ${onHome?'':'<div class="ledger-controls">'}
       <div class="panel-header">
         <h2>${onHome ? (expanded ? 'All activity' : 'Recent activity') : 'Expenses'}</h2>
@@ -436,10 +438,10 @@
         </section>` : ''}
         ${selection ? '' : chart === 2 ? `<section class="panel list-panel"><div class="panel-header"><h2>Open debts</h2><button class="text-link" data-page="debts">View all ${icon('right')}</button></div>
           <div class="entry-list">${ledgerViews.rows(report.slices.flatMap(group => group.rows),detailRow) || '<p class="empty">No open debts.</p>'}</div></section>` : activityPanel()}
-        <section class="panel list-panel upcoming">
+        <section class="panel list-panel upcoming ${fullUpcoming ? '' : 'preview-list'}">
           <div class="panel-header"><h2>${fullUpcoming ? 'Payment schedule' : 'Upcoming'}</h2>${upcoming.length ? link(fullUpcoming ? 'Show less' : 'View all','all-upcoming') : ''}</div>
           ${fullUpcoming && upcoming.length ? '<p class="schedule-note">Next payment for each active plan or debt with a due date.</p>' : ''}
-          <div class="entry-list">${upcoming.length ? ledgerViews.rows(fullUpcoming ? upcoming : upcoming.slice(0,4),upcomingRow) : '<p class="empty">No upcoming payments.</p>'}</div>
+          <div class="entry-list">${upcoming.length ? ledgerViews.rows(fullUpcoming ? upcoming : upcoming.slice(0,6),upcomingRow) : '<p class="empty">No upcoming payments.</p>'}</div>
         </section>
       </div>
     </div>`;

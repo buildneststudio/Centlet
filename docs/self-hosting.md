@@ -112,7 +112,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.0` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
+With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.1` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
 
 The first upgrade from database attachments writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. For an upgrade from the old five-service layout, remove retired containers with `--remove-orphans` only if this Compose project is dedicated to Centlet.
 

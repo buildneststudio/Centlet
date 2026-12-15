@@ -1,9 +1,9 @@
 /* Spending overview and the separate category disclosure. */
-.spending-legend {--detail-width:clamp(29px,2.65vw,42px)}
-.spending-line {display:flex;align-items:stretch}
+.spending-legend {--detail-width:clamp(28px,2.65vw,42px)}
+.spending-line {display:flex;align-items:stretch;min-height:var(--row)}
 .spending-line+.spending-line {border-top:1px solid var(--hair)}
-.spending-line .legend-row {min-width:0;flex:1}
-.spending-legend .budget-head {padding-right:var(--detail-width)}
+.spending-line .legend-row {min-height:0;flex:1}
+.spending-legend .budget-head {padding:0 calc(4px + var(--detail-width)) 5px 4px}
 .category-link {order:2;display:grid;place-items:center;width:var(--detail-width);color:var(--muted);border-radius:10px}
 .category-link .icon {width:16px;height:16px}
 .category-link:hover,.category-link:focus-visible {color:var(--blue);background:var(--blue-soft)}
@@ -46,8 +46,7 @@
 .month-bars .month-track {margin:2px 0 9px}
 .month-compare p {color:var(--muted);line-height:1.5;font-size:14px}
 .month-compare h3 {font-size:1em;margin:14px 0 6px}
-.month-compare .entry-row {display:flex;align-items:center;gap:10px;width:100%}
-.month-compare .entry-copy {flex:1}
+.month-compare .entry-row {width:100%}
 .month-compare .entry-row>.icon {width:16px;height:16px;color:var(--muted)}
 .month-compare .text-link {margin-top:16px}
 .toast.show:has(button) {display:flex;align-items:center;gap:16px;pointer-events:auto;border-radius:17px;padding:6px 12px 6px 18px}
@@ -64,29 +63,10 @@
   .spending .dashboard:has(.month-insight) {--dial-size:clamp(188px,min(19vw,27svh),285px)}
   .spending .chart-area:not(.budget-ready .chart-area) {padding-top:25px}
 }
-@media(min-width:901px) and (max-width:1090px) {
-  .spending-line .legend-row {gap:6px}
-}
 @media(max-width:900px) {
   .spending .dashboard .legend {order:2}
   .month-insight {order:1;margin:6px 0 10px;min-height:42px;background:var(--panel)}
-  /* The dark mobile summary has one continuous surface, including the dial. */
-  [data-theme=dark] .dashboard {
-    --dial-size:min(62vw,clamp(154px,20svh,260px));
-    background:var(--panel);border-radius:22px;padding:8px 0 10px
-  }
-  [data-theme=dark] .dashboard .chart-area {padding:23px 0 0}
-  [data-theme=dark] .dashboard .chart-tools {right:12px}
-  [data-theme=dark] .dashboard .budget-toggle {left:12px}
-  [data-theme=dark] .dashboard .ticks {display:none}
-  [data-theme=dark] .dashboard .pager {margin-top:-11px;height:26px}
-  [data-theme=dark] .dashboard .legend {padding-block:1px 4px}
-  [data-theme=dark] .dashboard .legend .panel-header {margin-block:0}
-  [data-theme=dark] .dashboard :is(.legend,.metrics) {background:none;box-shadow:none;border:0;border-radius:0}
-  [data-theme=dark] .month-insight {order:4;margin:3px 12px 0;min-height:34px;padding:5px 8px;font-size:clamp(12px,3.3vw,14px);gap:6px}
-  .spending-legend {--detail-width:30px}
-  .spending-line .legend-row {min-height:43px;gap:5px}
-  .spending-legend .panel-header {display:flex;min-height:31px}
+  .spending-legend .panel-header {display:flex}
   .spending-legend .panel-header .unit {display:inline}
   .category-focus {grid-template-columns:minmax(0,1fr);padding-block:10px 18px;gap:5px}
   .category-focus .month-ring {width:min(53vw,23svh,210px)}
@@ -100,16 +80,21 @@
 [data-theme=dark] .month-insight {background:var(--soft);border-color:transparent}
 [data-theme=dark] .month-insight:hover {background:var(--track)}
 @media(max-width:460px){
-  .spending-legend {padding-inline:11px;--detail-width:27px}
-  .spending-legend.budget-legend {--budget-columns:1.3em minmax(0,1fr) 4.45em minmax(4.15em,24%)}
-  .spending-line .legend-row {font-size:14px;gap:4px}
-  .spending-legend .budget-head {font-size:14px;gap:4px}
   .category-view .text-link {font-size:13px}
 }
+/* On small phones share fits under the name, preserving space for the full amount. */
+@media(max-width:380px){
+  .spending-legend {--detail-width:24px}
+  .spending-line .legend-row {padding-inline:0}
+  .spending-legend .budget-head {padding-inline:0 var(--detail-width)}
+  .spending-legend:has(.share) .budget-head {display:none}
+  .spending-line .legend-row:has(.share) {grid-template-columns:var(--tile) minmax(0,1fr) auto;row-gap:2px}
+  .spending-line .legend-row:has(.share) :is(.entry-icon,b) {grid-row:1/3}
+  .spending-line .legend-row:has(.share) b {grid-column:3}
+  .spending-line .legend-row:has(.share) .label {align-self:end}
+  .spending-line .legend-row .share {grid-area:2/2;align-self:start;text-align:left}
+}
 @media(max-width:367px){
-  .spending-line .legend-row,.spending-legend .budget-head {font-size:13px}
-  .spending-legend .legend-row .label {font-size:12px}
-  .spending-legend.budget-legend {--budget-columns:1.25em minmax(0,1fr) 4.1em 4.25em}
   .category-view .panel-header {flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:no-preference) {

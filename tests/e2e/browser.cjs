@@ -289,8 +289,21 @@ async function checkCategoryScroll(p){
   }
   await p.reload();await ready(p);
 }
+async function checkRowScale(p,selector){
+  const matches=await p.locator(selector).first().evaluate(row=>{
+    const font=s=>getComputedStyle(row.querySelector(s)).fontSize;
+    const size=innerWidth<=900?'14px':'15px';
+    const tile=row.querySelector('.entry-icon'),glyph=tile.querySelector('.icon');
+    return font('.entry-title,.label')===size&&font('.entry-amount,b')===size&&
+      font('.entry-meta,.share')==='12px'&&tile.offsetWidth===34&&tile.offsetHeight===34&&
+      getComputedStyle(glyph).width==='19px'&&getComputedStyle(glyph).height==='19px';
+  });
+  assert(matches,'shared list typography and category icon size in '+selector);
+}
 async function checkNavigation(p){
   assert(await get(p,'.entry-row .cash-out').isVisible(),'outgoing transaction has a direction cue');
+  await checkRowScale(p,'.legend-row');
+  await checkRowScale(p,'.compact-row');
   await click(p,'.expand-report');
   await p.waitForSelector('.ins-plot rect:visible');
   assert(await get(p,'[data-report-tab=spend]').getAttribute('aria-pressed')==='true','Home opens the relevant report');
@@ -329,16 +342,27 @@ async function checkNavigation(p){
   await p.waitForSelector('#reminder-popover .is-read');
   assert(!await p.locator('.alert-bell i').isVisible(),'badge clears when all reminders are read');
   await click(p,'[aria-label="Close reminders"]');
+  const homeLayout=()=>p.evaluate(()=>['.topbar','.dial','.chart-tools','.pager','.legend','.metrics','.month-insight'].map(s=>{
+    const el=document.querySelector(s);
+    return el&&[el.offsetLeft,el.offsetTop,el.offsetWidth,el.offsetHeight];
+  }));
+  const lightLayout=await homeLayout();
   await click(p,'.topbar [data-action=theme]');
   await p.waitForSelector('html[data-theme="dark"]');
   await p.waitForSelector('#sync',{state:'hidden'});
+  assert(JSON.stringify(await homeLayout())===JSON.stringify(lightLayout),'theme switch keeps the header, chart and Home sections in place');
+  await checkRowScale(p,'.legend-row');
+  await checkRowScale(p,'.compact-row');
   await p.reload();await ready(p);
   assert(await p.evaluate(()=>history.state.centlet.theme==='dark'&&document.documentElement.dataset.theme==='dark'),'dark preference survives refresh');
   assert(await p.evaluate(()=>{
     const canvas=getComputedStyle(document.documentElement);
+    const style=s=>getComputedStyle(document.querySelector(s));
     return canvas.backgroundImage==='none'&&canvas.backgroundColor==='rgb(0, 0, 0)'&&
       document.querySelector('meta[name=theme-color]').content==='#000000'&&
-      getComputedStyle(document.querySelector('.dashboard')).backgroundColor==='rgb(28, 28, 30)';
+      style('.slice .polish').display!=='none'&&
+      (innerWidth>900||style('.ticks').display!=='none'&&style('.dashboard').backgroundColor==='rgba(0, 0, 0, 0)')&&
+      style(innerWidth<=900?'.dashboard .legend':'.dashboard').backgroundColor==='rgb(28, 28, 30)';
   }),'dark page, browser chrome and charcoal summary after reload');
   await click(p,'.alert-bell');
   assert(await p.locator('#reminder-popover .is-read').isVisible(),'reminder stays read and still due after refresh');
@@ -560,8 +584,10 @@ async function checkExpenseViews(p){
   const total=()=>get(p,'.ledger-panel .unit').innerText();
   const before=await total();
   assert(await byDate.getAttribute('aria-pressed')==='true','date order by default');
+  await checkRowScale(p,'.ledger-panel .entry-row');
   await grouped.press('Enter');
   const header=p.locator('main .group-heading').filter({hasText:'Debt payments'});
+  await checkRowScale(p,'main .group-heading');
   assert(await header.getAttribute('data-action')==='category-detail','category opens details directly');
   assert(await total()===before,'grouping preserves the monthly total');
   await header.press('Space');
@@ -782,6 +808,17 @@ async function checkPaymentFlows(browser){
   await p.reload();await ready(p);
   for(const page of ['subscriptions','debts']){
     await go(page);
+    await checkRowScale(p,'main .entry-row');
+    if(page==='subscriptions'){
+      const viewport=p.viewportSize();
+      await p.setViewportSize({width:320,height:700});
+      assert(await p.locator('main .plan-row .entry-amount').first().evaluate(el=>{
+        const amount=document.createRange(),frequency=el.querySelector('.entry-meta');
+        amount.selectNodeContents(el.firstChild);
+        return amount.getClientRects().length===1&&frequency.scrollWidth<=frequency.clientWidth;
+      }),'narrow phone shows the whole subscription price on one line and frequency below');
+      await p.setViewportSize(viewport);
+    }
     await checkPageScroll(p);
     const last=get(p,'main .entry-row');
     const before=(await last.boundingBox()).y;
