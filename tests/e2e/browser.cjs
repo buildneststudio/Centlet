@@ -17,6 +17,12 @@ const get=(p,s)=>p.locator(s).last(),click=(p,s)=>get(p,s).click(),fill=(p,k,v)=
 const submit=p=>click(p,'form [type=submit]'),text=(p,s)=>p.getByText(s,{exact:true}).last().waitFor();
 const pause=n=>new Promise(r=>setTimeout(r,n));
 const ready=async p=>{await p.waitForSelector('.topbar');await p.waitForSelector('#splash',{state:'detached'});};
+async function checkPdfIcon(p,selector){
+  assert(await get(p,selector).evaluate(el=>
+    el.matches('.pdf-button')&&!el.textContent.trim()&&el.getAttribute('aria-label')?.includes('PDF')&&
+    el.title&&window.CentletCloud.icon('pdf').includes(el.querySelector('svg path').getAttribute('d'))&&el.clientWidth>=34
+  ),selector+' uses the shared, labelled PDF icon');
+}
 const emptyBrowser=async p=>{
   const clean=await p.evaluate(async()=>!document.cookie&&!localStorage.length&&!sessionStorage.length&&!(await indexedDB.databases()).length&&!(await caches.keys()).length);
   assert(clean,'client storage');
@@ -328,6 +334,12 @@ async function checkNavigation(p){
   await p.waitForSelector('#sync',{state:'hidden'});
   await p.reload();await ready(p);
   assert(await p.evaluate(()=>history.state.centlet.theme==='dark'&&document.documentElement.dataset.theme==='dark'),'dark preference survives refresh');
+  assert(await p.evaluate(()=>{
+    const canvas=getComputedStyle(document.documentElement);
+    return canvas.backgroundImage==='none'&&canvas.backgroundColor==='rgb(0, 0, 0)'&&
+      document.querySelector('meta[name=theme-color]').content==='#000000'&&
+      getComputedStyle(document.querySelector('.dashboard')).backgroundColor==='rgb(28, 28, 30)';
+  }),'dark page, browser chrome and charcoal summary after reload');
   await click(p,'.alert-bell');
   assert(await p.locator('#reminder-popover .is-read').isVisible(),'reminder stays read and still due after refresh');
   await click(p,'#reminder-popover .read-tick');
@@ -335,6 +347,7 @@ async function checkNavigation(p){
   await click(p,'[aria-label="Close reminders"]');
   await click(p,'.topbar [data-action=theme]');
   await p.waitForSelector('html[data-theme="light"]');
+  assert(await p.locator('meta[name=theme-color]').getAttribute('content')==='#e8f2ff','light browser chrome restored');
   await p.waitForSelector('#sync',{state:'hidden'});
   await click(p,'.nav-link[data-page=debts]');
   await click(p,'[data-action=debt-direction][data-tab=owed]');
@@ -476,10 +489,11 @@ async function checkBudgets(p){
   assert(await get(p,'.budget-legend .usage-ring.over').isVisible(),'category overspend');
   const last='.budget-scroll .legend-row:last-child';
   const position=()=>get(p,last).evaluate(row=>({
-    id:row.dataset.budgetId,offset:row.parentElement.scrollTop,y:row.getBoundingClientRect().top
+    id:row.dataset.budgetId,offset:row.closest('.budget-scroll').scrollTop,y:row.getBoundingClientRect().top
   }));
   await get(p,last).evaluate(row=>{
-    row.parentElement.scrollTop=row.parentElement.scrollHeight;
+    const list=row.closest('.budget-scroll');
+    list.scrollTop=list.scrollHeight;
     if(innerWidth<=900)window.scrollTo(0,row.getBoundingClientRect().bottom+scrollY-innerHeight*.65);
   });
   const before=await position();
@@ -539,8 +553,124 @@ async function closed(p){
   await p.waitForURL(site+'closed.html');await text(p,'This tab is closed');
   assert(profiles.every(x=>!p.url().includes(x.email)),'closed');
 }
+async function checkExpenseViews(p){
+  const view=p.getByRole('group',{name:'Expense view'});
+  const byDate=view.getByRole('button',{name:'List by date'});
+  const grouped=view.getByRole('button',{name:'Group by category'});
+  const total=()=>get(p,'.ledger-panel .unit').innerText();
+  const before=await total();
+  assert(await byDate.getAttribute('aria-pressed')==='true','date order by default');
+  await grouped.press('Enter');
+  const header=p.locator('main .group-heading').filter({hasText:'Debt payments'});
+  assert(await header.getAttribute('data-action')==='category-detail','category opens details directly');
+  assert(await total()===before,'grouping preserves the monthly total');
+  await header.press('Space');
+  await p.waitForSelector('.category-focus');
+  assert(await p.locator('.focus-list [data-action=edit-payment]').count()===1,'debt payment in grouped details');
+  await click(p,'[data-action=category-back]');
+  await p.waitForSelector('.outgoing',{state:'detached'});
+  assert(await grouped.getAttribute('aria-pressed')==='true','return to grouped expenses');
+  await click(p,'main [data-search-toggle]');
+  await get(p,'#activity-search').fill('Car financing');
+  await header.waitFor();
+  await byDate.click();
+  await text(p,'Car financing');
+  assert(await get(p,'#activity-search').inputValue()==='Car financing','search survives a view change');
+  await get(p,'#activity-search').press('Escape');
+  assert(await total()===before && await grouped.getAttribute('aria-pressed')==='false','return to date order');
+}
+async function checkPageScroll(p){
+  const panel=p.locator('main > .list-panel');
+  const list=panel.locator('.entry-list');
+  assert(await list.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollHeight>innerHeight),
+    'long list grows with the page');
+  const {width,height}=p.viewportSize();
+  for(const x of [width/2,4]){
+    const before=await p.evaluate(()=>scrollY);
+    await p.mouse.move(x,height*.55);
+    await p.mouse.wheel(0,340);
+    await p.waitForFunction(y=>scrollY>y+200,before);
+    assert(await list.evaluate(el=>el.scrollTop===0),'rows and outer margin scroll the same document');
+  }
+  await p.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await pause(150);
+  assert(await panel.evaluate(el=>{
+    const dock=document.querySelector('.dock').getBoundingClientRect();
+    const controls=el.querySelector('.ledger-controls').getBoundingClientRect();
+    const end=Array.from(el.querySelectorAll('.entry-row')).at(-1).getBoundingClientRect();
+    return controls.top>=0 && end.bottom<dock.top && end.bottom>dock.top-75 && end.top>controls.bottom;
+  }),'pinned controls and final row above the dock with no blank tail');
+}
+async function checkLongLists(p,go,save){
+  // Only run on the disposable inbox stack. Post the fixture in a single revision.
+  assert(p.url()===site,'isolated long-list account');
+  await p.evaluate(async()=>{
+    const store=window.CentletStore,date=store.localDate();
+    await window.CentletCloud.commit([],()=>store.update(next=>{
+      const id=store.id();
+      next.subscriptions.push({id,name:'Storage',nextDue:store.addMonths(date,1),frequency:'monthly',
+        categoryId:'subscriptions',amount:2000,paused:false,automatic:false,attachments:[]});
+      for(let i=0;i<26;i++)next.transactions.push({id:store.id(),type:'expense',categoryId:'subscriptions',
+        description:'Storage',subscriptionId:id,amount:2000,date:store.addMonths(date,-i),attachments:[]});
+      for(let i=0;i<129;i++)next.transactions.push({id:store.id(),type:'expense',categoryId:'groceries',
+        description:'Market '+i,amount:100+i,date,attachments:[]});
+    }));
+  });
+  await p.reload();await ready(p);
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await go('overview');await click(p,'[data-action=all-activity]');
+  assert(await p.locator('.activity-panel .entry-row').count()>=129,'expanded Home uses one continuous list');
+  await go('expenses');
+  await checkPageScroll(p);
+  await click(p,'main [data-search-toggle]');await get(p,'#activity-search').fill('Market');
+  await click(p,'[aria-label="Group by category"]');await click(p,'.group-heading[data-id=groceries]');
+  const entries=p.locator('.focus-list .payment-row'),row=entries.nth(118);
+  assert(await entries.count()===129&&!await p.locator('main .list-pages').count(),'continuous category list');
+  const position=()=>row.evaluate(el=>el.getBoundingClientRect().top);
+  await row.evaluate(el=>el.scrollIntoView({block:'center'}));await pause(300);
+  const before=await position();
+  await row.click();await fill(p,'amount','6.67');await save();
+  assert(Math.abs(await position()-before)<5&&(await row.innerText()).includes('6.67'),'edit returns to row 119');
+  // On touch release the browser may target the new sheet's backdrop.
+  const client=await p.context().newCDPSession(p);
+  try{
+    const {x,y}=await row.boundingBox();
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+28,y:y+22}]});
+    await p.waitForSelector('.quick-actions');
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await pause(120);
+    assert(await p.locator('.quick-actions').isVisible(),'holding a row keeps the sheet open on release');
+  }finally{await client.detach();}
+  await click(p,'.quick-actions .cash-out');await click(p,'[data-accept]');
+  await click(p,'#toast button');await text(p,'Change undone');
+  assert(await entries.count()===129,'ordinary expense deletion can be undone');
+  await click(p,'[data-action=category-back]');
+  assert(await get(p,'#activity-search').inputValue()==='Market','return to filtered groups');
+  await go('overview');await click(p,'.expand-report');await click(p,'[data-report-tab=prices]');
+  await click(p,'#ins-period-trigger');await click(p,'.period-options [data-value=all]');
+  await click(p,'[data-turn="1"]');
+  const pageNumber=()=>p.locator('.ins-pages span').textContent();
+  const second=await pageNumber();
+  await p.locator('.ins-list [data-record]').first().click();await fill(p,'amount','23');
+  await click(p,'#entry-form [type=submit]');
+  await p.waitForSelector('#entry-form',{state:'detached'});
+  await text(p,'23.00');
+  assert(second.startsWith('2 /')&&second===await pageNumber(),'editing a renewal preserves the report page');
+  await checkPdfIcon(p,'.report-pdf');
+  await click(p,'.report-pdf');await p.waitForSelector('.viewer-paper canvas');
+  await click(p,'.report-option .switch');
+  await p.waitForSelector('.viewer-paper canvas');
+  assert(await p.locator('.paper-pages span').count()===1,'appendix adds detail pages');
+  await checkPdfIcon(p,'.file-viewer [data-download]');
+  const [download]=await Promise.all([p.waitForEvent('download'),click(p,'.file-viewer [data-download]')]);
+  const stream=await download.createReadStream(),chunks=[];
+  for await(const chunk of stream)chunks.push(chunk);
+  assert(Buffer.concat(chunks).subarray(0,5).toString()==='%PDF-','download contains a PDF');
+  await p.keyboard.press('Escape');await p.waitForSelector('.file-viewer',{state:'detached'});
+  await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+}
 async function checkPaymentFlows(browser){
-  const ctx=await browser.newContext({viewport:{width:1366,height:850}});
+  const ctx=await browser.newContext({viewport:{width:1366,height:850},hasTouch:true});
   const p=await open(ctx);
   const a={...profiles[0],email:'cash.'+run+'@example.test'};
   sensitive.push(a.email);
@@ -587,9 +717,28 @@ async function checkPaymentFlows(browser){
   assert((await get(p,'.debt-row .entry-amount').innerText()).includes('880.00'),'loan reduced');
   await go('expenses');await text(p,'Debt payment');
   assert(await p.locator('main [data-action=edit-payment]').count()===1,'one outgoing payment');
+  await checkExpenseViews(p);
   await click(p,'[data-action=filter-category]');await click(p,'.category-sheet [data-id=debt-payments]');
   await row('Car financing');await fill(p,'amount','100');await save();
   await go('overview');await metrics('900.00','800.00');
+  await click(p,'.category-link[data-id=debt-payments]');
+  assert(await get(p,'.category-focus .dial-copy strong').innerText()==='100.0%'&&
+    (await get(p,'.category-focus .focus-amount').innerText()).includes('100.00'),'category uses the edited payment');
+  assert(await p.locator('.focus-list [data-action=edit-payment]').count()===1,'one payment in category details');
+  await checkPdfIcon(p,'[data-action=budget-summary]');
+  await click(p,'[data-action=budget-summary]');await p.waitForSelector('.viewer-paper canvas');
+  assert(await get(p,'.paper-pages [aria-current=page]').innerText()==='3','category PDF opens on the category page');
+  await p.keyboard.press('Escape');await done();
+  await click(p,'[data-action=category-back]');await metrics('900.00','800.00');
+  await checkPdfIcon(p,'.chart-pdf');
+  await click(p,'.chart-pdf');
+  await p.waitForSelector('.viewer-paper canvas');
+  assert(await p.locator('.paper-pages [aria-label^="Page "]').count()===4,'four monthly report pages');
+  await click(p,'.viewer-paper [data-sheet="2"]');
+  await p.waitForSelector('.viewer-paper canvas[aria-label*="Income"]');
+  await p.keyboard.press('ArrowRight');
+  assert(await get(p,'.paper-pages [aria-current=page]').innerText()==='3','preview keyboard navigation');
+  await p.keyboard.press('Escape');await done();
   // The debt, report and category sheets share the phone transition.
   await p.setViewportSize({width:393,height:852});
   await go('debts');await click(p,'.dock-add');await nextPicker('#debt-direction-trigger','.direction-picker');
@@ -613,6 +762,32 @@ async function checkPaymentFlows(browser){
   assert(await p.locator('main [data-action=edit-payment]').count()===1,'deleted repayment removed');
   await go('debts');await click(p,'[data-action=debt-direction][data-tab=owe]');
   assert((await get(p,'.debt-row .entry-amount').innerText()).includes('1,000.00'),'removing from Expenses restores debt');
+  await row('Car financing');await click(p,'[data-record-payment]');await fill(p,'amount','1000');await save();
+  await click(p,'#toast button');await text(p,'Change undone');
+  await p.reload();await ready(p);
+  assert((await get(p,'.debt-row .entry-amount').innerText()).includes('1,000.00'),'undoing settlement restores open debt after reload');
+  await go('overview');await metrics('960.00','960.00');
+  await checkLongLists(p,go,save);
+  await p.evaluate(async()=>{
+    const store=window.CentletStore,date=store.localDate();
+    await window.CentletCloud.commit([],()=>store.update(s=>{
+      for(let i=0;i<24;i++){
+        s.subscriptions.push({id:store.id(),name:'Service '+i,frequency:'monthly',nextDue:store.addMonths(date,1),
+          amount:1250,categoryId:'subscriptions',automatic:false,paused:false});
+        s.debts.push({id:store.id(),name:'Loan '+i,direction:'owe',original:10000,installment:0,
+          frequency:'monthly',payments:[],startDate:date});
+      }
+    }));
+  });
+  await p.reload();await ready(p);
+  for(const page of ['subscriptions','debts']){
+    await go(page);
+    await checkPageScroll(p);
+    const last=get(p,'main .entry-row');
+    const before=(await last.boundingBox()).y;
+    await last.click();await click(p,'[data-action=record-back]');
+    assert(Math.abs((await last.boundingBox()).y-before)<3,'restore last row in '+page);
+  }
   assert(errors===0,'no console errors/warnings');
   await ctx.close();
   async function nextPicker(selector,panel){
@@ -635,15 +810,17 @@ async function main(browser){
   await shadow.goto(site);await ready(shadow);
   await click(shadow,'[data-action=edit-entry]');
   assert(await get(shadow,'[name=description]').inputValue()===a.desc&&!await shadow.locator('gift').count(),'literal punctuation and angle brackets survive save, reload and edit');
-  const childReady=shadow.context().waitForEvent('page');
   await click(shadow,'.receipt-open');
-  const preview=await childReady;
-  await preview.waitForSelector('.preview img',{timeout:10000});
-  assert(await preview.locator('img').evaluate(el=>el.complete&&el.naturalWidth>0),'preview media');
-  assert(preview.url()===site+'preview.html','preview url');
+  await shadow.waitForSelector('.file-viewer img');
+  assert(await shadow.locator('.file-viewer img').evaluate(el=>el.complete&&el.naturalWidth>0),'preview media');
+  assert(!await shadow.locator('.file-viewer [data-download].pdf-button').count(),'image download keeps the download arrow');
+  await click(shadow,'[data-tool=in]');
+  assert(await get(shadow,'.file-viewer output').innerText()!=='100%','attachment zoom');
+  await shadow.keyboard.press('Escape');await shadow.waitForSelector('.file-viewer',{state:'detached'});
+  assert(await get(shadow,'[name=description]').inputValue()===a.desc,'preview preserves the editor');
   await shadow.keyboard.press('Escape');await shadow.waitForSelector('dialog[open]',{state:'detached'});
-  await logout(shadow);await closed(preview);await login(shadow,a);await own(shadow,a);
-  console.log('Private preview retired after logout.');
+  await logout(shadow);await login(shadow,a);await own(shadow,a);
+  console.log('Private in-app preview and zoom passed.');
   await closed(first);await click(first,'a');await ready(first);await own(first,a);
   // Delay a normal acknowledgement after the database commit.
   let waitForAck,release;
@@ -662,6 +839,7 @@ async function main(browser){
   // A failed request before delivery does not mutate the saved account.
   await third.route('**/cloud-api/save',route=>route.abort('internetdisconnected'),{times:1});
   await startEntry(third,c,'Offline entry',false);await third.waitForSelector('#entry-form .form-error:not(:empty)');
+  assert(await get(third,'[name=description]').inputValue()==='Offline entry'&&await get(third,'#entry-form [type=submit]').isEnabled(),'disconnected draft can be retried');
   await third.reload();await ready(third);await own(third,c);
   assert(!(await third.locator('body').innerText()).includes('Offline entry'),'offline pending entry');
   console.log('Disconnected save was visibly rejected. Refresh returned the committed version.');

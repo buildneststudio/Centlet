@@ -301,7 +301,7 @@
     closeWelcome();
     root.remove();
     c.monitor();
-    await modules(['history','reports','budgets','insights','diagnostics','receipts','reminders']);
+    await modules(['history','reports','budgets','insights','monthly','ledger-views','viewer','report-pdf','diagnostics','receipts','reminders']);
     await script('/js/settings.js');
     await script('/js/copies.js');
     await script('/js/app.js');

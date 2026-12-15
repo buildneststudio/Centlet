@@ -18,8 +18,15 @@
       const url=URL.createObjectURL(source);
       window.addEventListener('pagehide',()=>URL.revokeObjectURL(url),{once:true});
       const download=document.querySelector('.preview a');
+      const isPDF=source.type==='application/pdf';
+      if(isPDF){
+        download.className='icon-button pdf-button';
+        download.title='Download PDF';
+        download.setAttribute('aria-label',download.title);
+        download.innerHTML=c.icon('pdf');
+      }
       download.href=url;download.download=name;download.hidden=false;
-      const media=document.createElement(source.type==='application/pdf'?'iframe':'img');
+      const media=document.createElement(isPDF?'iframe':'img');
       media.title='Attachment';media.src=url;
       document.querySelector('.preview p').replaceWith(media);
     }catch{c.retire();}

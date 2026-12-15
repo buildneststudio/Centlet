@@ -167,13 +167,13 @@
 .gate-welcome .setup-option .switch{margin-left:auto}
 .gate-welcome .setup-option .icon{width:18px;height:18px;color:var(--blue)}
 
-[data-theme=dark] .gate-welcome::before{background:radial-gradient(ellipse at 50% 50%,#133864,#071c32 80%)}
-[data-theme=dark] .gate-welcome .swell{opacity:.16}
-[data-theme=dark] .gate-welcome .gate-panel{border-color:var(--border);background:var(--panel);box-shadow:0 10px 36px #05172d77}
+[data-theme=dark] .gate-welcome::before{background:var(--page-color)}
+[data-theme=dark] .gate-welcome .swell{filter:grayscale(1);opacity:.07}
+[data-theme=dark] .gate-welcome .gate-panel{border-color:transparent;background:var(--panel);box-shadow:var(--card-shadow)}
 [data-theme=dark] .gate-welcome .cloud-field input:not([type=checkbox]){background:var(--surface);border-color:var(--border)}
 [data-theme=dark] .gate-tabs{background:var(--soft)}
 [data-theme=dark] .gate-welcome :is(.words,#tour-play){color:var(--text)}
-[data-theme=dark] .gate-welcome .controls button i{background:#3e5d7c}
+[data-theme=dark] .gate-welcome .controls button i{background:var(--border)}
 [data-theme=dark] .gate-welcome .paper-card{color:#0e1728;--blue:#085ce4}
 
 @media(min-width:901px){

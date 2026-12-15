@@ -1,4 +1,4 @@
-/* Read-only projections for the three views on Home. Money is in minor units. */
+/* Read-only projections for Home, Expenses and reports. Money is in minor units. */
 (() => {
   const store = window.CentletStore;
   const sum = rows => rows.reduce((total, row) => total + row.amount, 0);
@@ -6,33 +6,83 @@
   const palette = ['#1164ff', '#15cdb7', '#ff9d46', '#9878fc', '#4dadf7', '#f86e87', '#6382ae', '#2ba36a', '#db68c3'];
   const colorAt = i => palette[i] || `hsl(${Math.round(i * 137.508) % 360} 68% 54%)`;
   const sortByAmount = (a, b) => b.amount - a.amount;
-  // The date money changed hands determines its month. No principal, scheduled
-  // installment or extra copy of a receipt is posted to the transaction list.
+  // A payment has one identity and label in the history, cash flow and Expenses.
+  function repayment(debt,p,index) {
+    return {id:p.id,date:p.date,amount:p.amount,note:p.note,attachments:p.attachments,
+      description:debt.name,debtId:debt.id,categoryId:store.paymentCategory.id,
+      sequence:(debt.installment?'Installment ':'Payment ')+(index+1),
+      type:debt.direction==='owe'?'expense':'income',activityType:'debt'};
+  }
+  // Include only recorded payments in their actual month.
   function* cashEntries(state,start,end) {
     for(const tx of state.transactions) {
       if(tx.date>=start && tx.date<=end) yield tx;
     }
     for(const debt of state.debts) {
-      for(const p of debt.payments) {
-        if(p.date<start || p.date>end) continue;
-        yield {id:p.id,date:p.date,amount:p.amount,note:p.note,attachments:p.attachments,
-          description:debt.name,debtId:debt.id,categoryId:store.paymentCategory.id,
-          type:debt.direction==='owe'?'expense':'income',activityType:'debt'};
+      for(const [i,p] of debt.payments.entries()) {
+        if(p.date>=start && p.date<=end)yield repayment(debt,p,i);
       }
     }
   }
   function expenses(state, month) {
+    return groupExpenses(state, cashEntries(state,month+'-01',month+'-31'));
+  }
+  // Compare a month in progress with the same days last month. Home includes
+  // explicitly dated entries beyond today, so extend both windows for those.
+  function monthComparison(ledger,month,today) {
+    const start=month+'-01', last=store.addDays(store.addMonths(start,1),-1);
+    const previousStart=store.addMonths(start,-1);
+    let end=today.startsWith(month)?today:last;
+    const prior=new Map(), current=new Map();
+    let income=0,spending=0,previousIncome=0,previousSpending=0,hasPrevious=false;
+    const totals=new Map();
+    for(const entry of cashEntries(ledger,previousStart,last)){
+      if(entry.date<start){
+        // Aggregate by day so a later posting can extend the comparison window.
+        if(!totals.has(entry.date))totals.set(entry.date,{income:0,categories:new Map()});
+        const day=totals.get(entry.date);
+        if(entry.type==='income')day.income+=entry.amount;
+        else day.categories.set(entry.categoryId,(day.categories.get(entry.categoryId)||0)+entry.amount);
+      }else{
+        if(entry.date>end)end=entry.date;
+        if(entry.type==='income')income+=entry.amount;
+        else{
+          spending+=entry.amount;
+          current.set(entry.categoryId,(current.get(entry.categoryId)||0)+entry.amount);
+        }
+      }
+    }
+    const previousEnd=end===last?store.addDays(start,-1):store.addMonths(end,-1);
+    for(const [date,day] of totals){
+      if(date>previousEnd)continue;
+      hasPrevious=true;
+      previousIncome+=day.income;
+      for(const [id,value] of day.categories){
+        previousSpending+=value;
+        prior.set(id,(prior.get(id)||0)+value);
+      }
+    }
+    const categories=new Map(store.spendingCategories(ledger).map(c=>[c.id,c]));
+    const rows=Array.from(new Set([...current.keys(),...prior.keys()]),id=>{
+      const cat=categories.get(id)||{id,name:'Other',icon:'more'};
+      return {...cat,...store.categoryStyle(cat),amount:current.get(id)||0,previous:prior.get(id)||0};
+    }).sort(sortByAmount);
+    return {start,end,last,previousStart,previousEnd,spending,income,previousSpending,previousIncome,
+      comparable:hasPrevious&&start<=today,rows};
+  }
+  // The ledger passes its filtered entries here before any pagination.
+  function groupExpenses(state, entries) {
     const groups = new Map(store.spendingCategories(state).map(cat => [cat.id,
       { ...cat, ...store.categoryStyle(cat), amount: 0, rows: [] }]));
     let income = 0;
-    for (const tx of cashEntries(state,month+'-01',month+'-31')) {
+    for (const tx of entries) {
       if (tx.type === 'income') { income += tx.amount; continue; }
       if (!groups.has(tx.categoryId)) groups.set(tx.categoryId, {
-        id: tx.categoryId, name: 'Other', icon: 'more', color: colorAt(groups.size), amount: 0, rows: []
+        id: tx.categoryId, name: 'Other', ...store.categoryStyle({icon:'more'}), amount: 0, rows: []
       });
       const group = groups.get(tx.categoryId);
       group.amount += tx.amount;
-      group.rows.push({ ...tx, activityType: tx.activityType || 'expense' });
+      group.rows.push(tx.activityType ? tx : { ...tx, activityType: 'expense' });
     }
     const slices = [...groups.values()].filter(group => group.amount).sort(sortByAmount);
     slices.forEach(group => group.rows.sort((a,b) => b.date.localeCompare(a.date)));
@@ -189,7 +239,7 @@
         income+=tx.amount;
         bin.income+=tx.amount;
       } else {
-        if(!groups.has(tx.categoryId)) groups.set(tx.categoryId,{id:tx.categoryId,name:'Other',amount:0,color:colorAt(groups.size)});
+        if(!groups.has(tx.categoryId)) groups.set(tx.categoryId,{id:tx.categoryId,name:'Other',amount:0,...store.categoryStyle({icon:'more'})});
         groups.get(tx.categoryId).amount+=tx.amount;
         if(categoryId && tx.categoryId!==categoryId) continue;
         bin.spending+=tx.amount;
@@ -241,6 +291,6 @@
     const change=paid.length>1 && first ? (last-first)*100/first : null;
     return {plan,paid,review,projected,annual,first,last,change,total:sum(paid)};
   }
-  window.CentletReports = { cashEntries, expenses, subscriptions, debts, remaining, colorAt, datesInRange, paymentStatus,
-    periodRange, timeline, cashFlow, priceHistory };
+  window.CentletReports = { cashEntries, repayment, expenses, groupExpenses, subscriptions, debts, remaining, colorAt, datesInRange, paymentStatus,
+    periodRange, timeline, cashFlow, priceHistory, monthComparison };
 })();

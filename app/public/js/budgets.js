@@ -86,7 +86,7 @@
     return list.sort((a,b)=>b.amount-a.amount);
   }
 
-  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask}){
+  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask,categoryLink}){
     const store=window.CentletStore;
     const currentMonth=()=>store.localDate().slice(0,7);
     const monthName=m=>store.parseDate(m+'-01').toLocaleString('en',{month:'long',year:'numeric'});
@@ -138,12 +138,12 @@
     }
     function legend(report,amounts){
       const rows=categories(state(),report.slices,amounts);
-      return `<div class="legend budget-legend">
+      return `<div class="legend budget-legend spending-legend">
         <div class="panel-header"><h2>Budget by category</h2><span class="unit">${esc(state().currency)}</span></div>
         <div class="budget-head"><span>Category</span><span>Budget used</span><span>Spent</span></div>
-        <div class="budget-scroll">${rows.map(r=>`<button class="legend-row" style="--tint:${r.color}" ${rowAction(r,true)}>
+        <div class="budget-scroll">${rows.map(r=>`<div class="spending-line">${categoryLink(r)}<button class="legend-row" style="--tint:${r.color}" ${rowAction(r,true)}>
           ${categoryName(r)}${r.limit?ring(r.amount,r.limit,true):r.legacy?'—':`<span class="budget-add">${icon('plus')}</span>`}
-          <b>${number(r.amount)}</b></button>`).join('')}</div></div>`;
+          <b>${number(r.amount)}</b></button></div>`).join('')}</div></div>`;
     }
 
     function report(data,start,end,chartShell){
@@ -237,11 +237,19 @@
           return;
         }
         delete dialog.dataset.saving;
+        const same=rule=>rule.categoryId===id&&rule.month===month;
+        const before=(ledger.budgets||[]).filter(same);
+        const saved=state();
         // The dashboard cannot receive focus while the mobile sheet is still modal.
         pickers.dismiss(dialog,()=>{
           render(trigger.closest('.dashboard') ? `.dashboard [data-budget-id="${CSS.escape(id)}"]` : null);
           refresh?.();
-          notify(amount?'Budget saved':'Budget removed');
+          // A nested report owns the screen while open, so its background toast
+          // cannot be used as an interactive control.
+          const undo=!refresh&&saved===state()?next=>{
+            next.budgets=next.budgets.filter(rule=>!same(rule)).concat(before);
+          }:null;
+          notify(amount?'Budget saved':'Budget removed',undo);
         });
       }
       dialog.addEventListener('cancel',event=>{if(form.inert)event.preventDefault();});

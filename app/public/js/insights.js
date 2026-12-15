@@ -172,7 +172,7 @@
     host.onpointerleave=host.onfocusout=()=>{hint.hidden=true;};
   }
 
-  window.CentletInsights=({state,month,chart,sliceId,budgets,budgetView,icon,esc,number,money,formatDate,openDialog,pickers,paymentDetail,entryForm})=>{
+  window.CentletInsights=({state,month,chart,sliceId,budgets,monthly,budgetView,icon,esc,number,money,formatDate,openDialog,pickers,entryForm})=>{
     const store=window.CentletStore,reports=window.CentletReports;
     const today=store.localDate();
     const endOfMonth=store.addDays(store.addMonths(month+'-01',1),-1);
@@ -324,7 +324,8 @@
         const peak=bins.reduce((a,b)=>a.spending>b.spending?a:b);
         header=`<div class="ins-heading">${title('Spending')}${choice}</div>
           <div class="ins-stats">${metric('Total',spent)}${metric('Per '+unit,Math.round(spent/bins.length))}${metric('Peak '+unit,peak.spending)}</div>`;
-        spec.series=[column('Spending','spending',blue,!category)];
+        const selectedColor=category&&data.categories.find(c=>c.id===category)?.color;
+        spec.series=[column('Spending','spending',selectedColor||blue,!category)];
         cols='|Entries|Spending';
       } else if(debt){
         header=title('Debt payments')+`<div class="ins-stats two">${metric('Paid back',paid,'negative')}${metric('Received',received,'positive')}</div>`;
@@ -358,7 +359,14 @@
         const find=s=>panel.querySelector(s);
         const heading=find('.dialog-head h2');
         heading.insertAdjacentHTML('beforeend','<small aria-live="polite"></small>');
-        heading.after(find('.ins-dates'),find('.ins-period'));
+        const pdf=document.createElement('button');
+        pdf.type='button';
+        pdf.className='icon-button pdf-button report-pdf';
+        pdf.title='View PDF for this period';
+        pdf.setAttribute('aria-label','View PDF');
+        pdf.innerHTML=icon('pdf');
+        pdf.onclick=()=>monthly.preview(start.slice(0,7),1,start,end);
+        heading.after(find('.ins-dates'),pdf,find('.ins-period'));
         const body=find('.ins-body'),bar=find('.ins-tabs');
         let observer;
         function paintList(){
@@ -413,6 +421,7 @@
           for(const b of bar.children)b.setAttribute('aria-pressed',String(b.dataset.reportTab===tab));
           alignSelection();
           const valid=start && end && start<=end;
+          pdf.hidden=!valid;
           body.innerHTML=`<section>${!valid?empty('Choose a start date on or before the end date.'):tab==='prices'?prices():tab==='budget'?budgetReport():totals()}</section>`;
           body.scrollTop=0;
           pickers.bindSelects(body);
@@ -439,9 +448,14 @@
         }
         function details(tx){
           if(!tx)return;
-          observer?.disconnect();
-          if(history.plan)paymentDetail(plan,tx.id,open);
-          else entryForm(tx.id,true);
+          const scroll=body.scrollTop;
+          find('.insights').addEventListener('payment-return',()=>{
+            if(ledger!==state()){
+              ledger=state();draw();
+              body.scrollTop=scroll;
+            }
+          },{once:true});
+          entryForm(tx.id,true);
         }
         const trigger=find('#ins-period-trigger');
         trigger.onclick=()=>showPeriods(trigger,key=>{

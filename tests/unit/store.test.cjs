@@ -5,6 +5,35 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 
+test('monthly comparisons align partial months and include repayments exactly once',()=>{
+  const {reports,store}=createStore(),ledger=store.initialState();
+  const row=(date,amount,categoryId='groceries',type='expense')=>({date,amount,categoryId,type});
+  ledger.transactions=[row('2026-11-15',500),row('2026-11-16',900),row('2026-11-14',50,'food'),
+    row('2026-12-15',400),row('2026-12-15',800,'salary','income')];
+  ledger.debts=[{direction:'owe',payments:[row('2026-12-13',200)]},{direction:'owed',payments:[row('2026-12-12',40)]}];
+  const compare=()=>reports.monthComparison(ledger,'2026-12','2026-12-15');
+  const stats=compare();
+  assert.equal(stats.previousEnd,'2026-11-15');
+  assert.equal(stats.previousSpending,550);
+  assert.equal(stats.rows.find(r=>r.id==='food').amount,0);
+  assert.equal(stats.income,840);
+  assert.equal(stats.spending,600);
+  assert.equal(stats.spending,reports.expenses(ledger,'2026-12').total);
+  ledger.transactions.push(row('2026-12-18',300));
+  assert.equal(compare().previousSpending,1450);
+  assert.equal(compare().spending,900);
+});
+
+test('monthly comparison uses whole previous months, shorter months and year boundaries',()=>{
+  const {reports,store}=createStore(),ledger=store.initialState();
+  const compare=(month,date)=>reports.monthComparison(ledger,month,date);
+  assert.equal(compare('2024-03','2024-03-30').previousEnd,'2024-02-29');
+  assert.equal(compare('2026-02','2026-04-01').previousEnd,'2026-01-31');
+  assert.equal(compare('2026-01','2026-01-03').previousStart,'2025-12-01');
+  assert.equal(compare('2026-02','2026-01-03').comparable,false);
+  assert.equal(compare('2026-01','2026-01-03').comparable,false);
+});
+
 test('rolling periods include Home and exclude only an incomplete current month when requested',()=>{
   const {reports}=createStore();
   for(const [key,anchor,skip,first,last] of [
@@ -236,6 +265,35 @@ test('expense slices reconcile with entries and include payments in their own mo
     assert.ok(slice.rows.every(tx => tx.categoryId === slice.id && tx.type === 'expense'));
   }
   assert.equal(reports.expenses(store.get(), '2026-11').total, 600000);
+});
+
+test('expense groups use the full filtered selection and keep the original entries editable',()=>{
+  const {store,reports}=createStore(), ledger=store.initialState();
+  ledger.categories.push({id:'travel',name:'Travel & work',icon:'plane'});
+  ledger.transactions=Array.from({length:73},(_,i)=>({
+    id:'charge-'+i,categoryId:'travel',amount:101,date:i===72?'2026-12-29':'2026-12-01',
+    type:'expense',subscriptionId:i===72?'plan':undefined
+  }));
+  ledger.transactions.push(
+    {id:'last-month',categoryId:'travel',amount:999,date:'2026-11-30',type:'expense'},
+    {id:'refund',categoryId:'travel',amount:205,date:'2026-12-05',type:'income'},
+    {id:'other',categoryId:'food',amount:50,date:'2026-12-02',type:'expense'}
+  );
+  ledger.debts=[{id:'car',direction:'owe',payments:[{id:'paid',date:'2026-12-03',amount:401}]}];
+  const entries=[...reports.cashEntries(ledger,'2026-12-01','2026-12-31')];
+  const {slices,total}=reports.groupExpenses(ledger,entries);
+  assert.equal(total,73*101+401+50);
+  assert.deepEqual(Array.from(slices,g=>[g.id,g.amount,g.rows.length]),[
+    ['travel',73*101,73],['debt-payments',401,1],['food',50,1]
+  ]);
+  assert.equal(slices[0].name,'Travel & work');
+  assert.equal(slices[0].rows[0].id,'charge-72');
+  assert.equal(slices[1].rows[0].debtId,'car');
+  assert.equal(ledger.transactions[0].id,'charge-0');
+  const plans=reports.groupExpenses(ledger,entries.filter(item=>item.subscriptionId));
+  assert.equal(plans.slices.length,1);
+  assert.equal(plans.total,101);
+  assert.equal(reports.groupExpenses(ledger,[]).slices.length,0);
 });
 
 test('debt payments use a single editable source and never duplicate transactions or receipts',()=>{

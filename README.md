@@ -32,23 +32,25 @@
 ![Centlet on desktop in light mode with monthly spending and upcoming bills, alongside the mobile budget dashboard in dark mode](docs/screenshots/dashboard.png)
 
 <details>
-<summary><strong>More screenshots</strong> · Expenses, subscriptions, debts and reports</summary>
+<summary><strong>More screenshots</strong> · Categories, payments and PDF reports</summary>
 
-Select a screenshot to view it at full size.
+[View the dark dashboard on desktop and mobile](docs/screenshots/dark-mode.png) or select a screenshot below to enlarge it.
 
-| Expenses | Subscriptions |
+| Expenses by category | Category details |
 | :---: | :---: |
-| [![Expenses by date and category](docs/screenshots/expenses.jpg)](docs/screenshots/expenses.jpg) | [![Subscription prices and renewal dates](docs/screenshots/subscriptions.jpg)](docs/screenshots/subscriptions.jpg) |
+| [![Grouped expenses with totals and spending shares](docs/screenshots/expenses.jpg)](docs/screenshots/expenses.jpg) | [![Grocery payments and remaining budget](docs/screenshots/category.jpg)](docs/screenshots/category.jpg) |
 | **Monthly spending** | **Budget by category** |
 | [![Spending over twelve months](docs/screenshots/spending.jpg)](docs/screenshots/spending.jpg) | [![Monthly budget and spending by category](docs/screenshots/budget.jpg)](docs/screenshots/budget.jpg) |
-| **Debt payments** | **Cash flow** |
-| [![Debt balances and installment progress](docs/screenshots/debts.jpg)](docs/screenshots/debts.jpg) | [![Cash flow from income to spending and savings](docs/screenshots/flow.jpg)](docs/screenshots/flow.jpg) |
+| **Subscriptions** | **Debt payments** |
+| [![Subscription prices and renewal dates](docs/screenshots/subscriptions.jpg)](docs/screenshots/subscriptions.jpg) | [![Debt balances and installment progress](docs/screenshots/debts.jpg)](docs/screenshots/debts.jpg) |
+| **Cash flow** | **PDF preview** |
+| [![Cash flow from income to spending and remaining money](docs/screenshots/flow.jpg)](docs/screenshots/flow.jpg) | [![Monthly PDF overview with optional transaction details](docs/screenshots/report-pdf.jpg)](docs/screenshots/report-pdf.jpg) |
 
 </details>
 
 ## Features
 
-[<img src="docs/icons/entries.svg" width="26" align="absmiddle" alt="Entry guide">](docs/using-centlet.md#record-entries-and-debts "Entry guide") &nbsp;**Expenses & income** · Add notes and categories. Attach images or PDFs.
+[<img src="docs/icons/entries.svg" width="26" align="absmiddle" alt="Entry guide">](docs/using-centlet.md#record-entries-and-debts "Entry guide") &nbsp;**Expenses & income** · Track entries, group expenses by category and attach receipts.
 
 [<img src="docs/icons/budgets.svg" width="26" align="absmiddle" alt="Budget guide">](docs/using-centlet.md#use-monthly-budgets "Budget guide") &nbsp;**Budgets** · Set a monthly total, category limits or both.
 
@@ -56,7 +58,7 @@ Select a screenshot to view it at full size.
 
 [<img src="docs/icons/debts.svg" width="26" align="absmiddle" alt="Repayment guide">](docs/using-centlet.md#record-entries-and-debts "Repayment guide") &nbsp;**Debts** · Track what you owe and what others owe you.
 
-[<img src="docs/icons/reports.svg" width="26" align="absmiddle" alt="Report guide">](docs/using-centlet.md#explore-reports "Report guide") &nbsp;**Reports** · Compare monthly spending, income and cash flow.
+[<img src="docs/icons/reports.svg" width="26" align="absmiddle" alt="Report guide">](docs/using-centlet.md#explore-reports "Report guide") &nbsp;**Reports** · Compare spending, income and cash flow. [Export a PDF](docs/using-centlet.md#review-a-month) for any period.
 
 [<img src="docs/icons/reminders.svg" width="26" align="absmiddle" alt="Reminder setup">](docs/self-hosting.md#mail-and-reminders "Reminder setup") &nbsp;**Reminders** · Choose in-app, browser, email or Telegram alerts.
 
@@ -67,7 +69,8 @@ Select a screenshot to view it at full size.
 <details>
 <summary><strong>More features and settings</strong></summary>
 
-- **Dashboard** · See recent activity, upcoming bills and how much income you have left.
+- **Dashboard** · Compare spending with last month and open a category to see its budget and payments.
+- **Everyday edits** · Zoom in on a receipt, keep your place after saving and [undo eligible changes](docs/using-centlet.md#record-entries-and-debts) within 10 seconds.
 - **Search and filters** · Search notes, filter by category or browse months by activity type.
 - **Personalization** · Choose category icons, a time zone and [one of 165 currencies](docs/self-hosting.md#account-currency). When switching currencies, keep your amounts or apply your own exchange rate.
 - **Flexible budgets** · Change a limit for [one month or future months](docs/using-centlet.md#use-monthly-budgets). Track what you’ve spent and what’s left in each category.

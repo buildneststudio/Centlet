@@ -20,11 +20,20 @@ const files=[
   'manifest.webmanifest','assets/centlet-192.png','assets/centlet-512.png','assets/apple-touch-icon.png',
   'assets/currency-flags.webp','assets/flag-icons.LICENSE.txt','assets/Inter-OFL.txt','assets/AGPL-3.0.txt',
   ...['calendar','wallet','receipt','donut'].map(name=>'assets/centlet-'+name+'.webp'),
-  'css/app.css','css/account.css','css/welcome.css','css/insights.css','css/budgets.css',
-  ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
+  'css/app.css','css/account.css','css/welcome.css','css/insights.css','css/budgets.css','css/monthly.css','css/ledger.css',
+  ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','monthly','ledger-views','viewer','report-pdf','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
   ...fs.readdirSync('public/assets').filter(f=>f.endsWith('.svg')).map(f=>'assets/'+f)
 ];
 const assets=new Map(files.map(file=>['/'+file,fs.readFileSync(path.join('public',file))]));
+// Lazy browser imports, pinned in package-lock. No remote scripts or account
+// data leave the browser to render a receipt or create a statement.
+for(const f of ['pdf','pdf.worker','pdf.renderer']){
+  assets.set('/js/'+f+'.mjs',fs.readFileSync('node_modules/pdfjs-dist/legacy/build/'+f+'.min.mjs'));
+}
+assets.set('/js/pdf-lib.js',fs.readFileSync('node_modules/pdf-lib/dist/pdf-lib.esm.min.js'));
+for(const name of ['pdfjs-dist','pdf-lib']){
+  assets.set('/assets/'+name+'-license.txt',fs.readFileSync('node_modules/'+name+(name==='pdf-lib'?'/LICENSE.md':'/LICENSE')));
+}
 // Release images carry a snapshot of the tagged commit. Never build an
 // archive from the running server or from the operator's storage.
 const sourceZip='public/Centlet-source.zip';
@@ -33,7 +42,7 @@ if(fs.lstatSync(sourceZip,{throwIfNoEntry:false})?.isFile()){
   assets.set('/index.html',Buffer.from(assets.get('/index.html').toString().replace('<!-- source-download -->',
     '<a href="/Centlet-source.zip" download>Source code</a>')));
 }
-const mime={'.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.html':'text/html'};
+const mime={'.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.txt':'text/plain','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.html':'text/html'};
 const publicPaths=new Set(['signup','reset','login','verify','finish','factor-login']);
 // Aggregate only fixed labels. Never log cookies, bodies, raw URLs or identities.
 const counters=new Map();

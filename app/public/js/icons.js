@@ -2,6 +2,12 @@
 // The setup pickers and signed-in app use the same local icon set.
 (()=>{
   const icons = {
+    clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    share:'<path d="M12 15V2m-4 4 4-4 4 4M7 10H4v11h16V10h-3"/>',
+    rotate:'<path d="M20 11a8 8 0 1 0-2 7M20 5v6h-6"/>',
+    fit:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
+    zoom:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/>',
+    minus:'<path d="M5 12h14"/>',
     eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/><path class="slash" d="M4 3l16 18"/>',
     target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
     first: '<path d="M6 5v14M18 5l-7 7 7 7"/>',
@@ -10,6 +16,11 @@
     logout: '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M10 12h11m-5-5 5 5-5 5"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     file: '<path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6m-6 4h4"/>',
+    // Tabler Icons, file-type-pdf. MIT notice below.
+    pdf: '<path d="M14 3v4a1 1 0 0 0 1 1h4 M5 12v-7a2 2 0 0 1 2-2h7l5 5v4 M5 18h1.5a1.5 1.5 0 0 0 0-3H5v6 M17 18h2 M20 15h-3v6 M11 15v6h1a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2h-1"/>',
+    trendDown:'<path d="m3 6 6 6 4-4 8 9m0-7v7h-7"/>',
+    trendUp:'<path d="m3 17 6-6 4 4 8-9m0 7V6h-7"/>',
+    print:'<path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 13h12v8H6zM17 10.5h1"/>',
     folder: '<path fill="currentColor" fill-opacity=".12" d="M2.5 7.5v-2a2 2 0 0 1 2-2h4.3l2.7 3h8a2 2 0 0 1 2 2v9.8a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/><path d="M3 9h18"/>',
     refresh: '<path d="M20.5 4v6h-6m6 0A8.5 8.5 0 1 0 20 16"/>',
     desktop: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/>',
@@ -17,6 +28,8 @@
     globe: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>',
     home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
     list: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/>',
+    groups: '<rect x="3.25" y="3.75" width="17.5" height="6" rx="2"/><rect x="3.25" y="14.25" width="17.5" height="6" rx="2"/><path d="M7 6.75h.15M7 17.25h.15" stroke-width="2.5"/>',
+    filter: '<path d="M3 6h18M6 12h12M9.5 18h5"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     layers: '<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="m11.4 2-1.3 2.3-2.5.4-2-1.2-2.1 2.1 1.2 2-.4 2.5L2 11.4v1.2l2.3 1.3.4 2.5-1.2 2 2.1 2.1 2-1.2 2.5.4 1.3 2.3h1.2l1.3-2.3 2.5-.4 2 1.2 2.1-2.1-1.2-2 .4-2.5 2.3-1.3v-1.2l-2.3-1.3-.4-2.5 1.2-2-2.1-2.1-2 1.2-2.5-.4L12.6 2z"/>',
@@ -78,3 +91,26 @@
   };
   window.CentletCloud.icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${Object.hasOwn(icons,name)?icons[name]:icons.more}</svg>`;
 })();
+
+/*! Tabler Icons (file-type-pdf) | https://tabler.io/icons/icon/file-type-pdf
+ * MIT License
+ * Copyright (c) 2020-2026 Paweł Kuna
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */

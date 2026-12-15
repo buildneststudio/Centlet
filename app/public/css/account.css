@@ -85,7 +85,7 @@
 }
 .pin-controls {display:flex;align-items:center;gap:12px}
 button.switch {border:0;background:none;padding:0;border-radius:20px}
-button.switch[aria-checked=true] span {background:var(--blue)}
+button.switch[aria-checked=true] span {background:var(--switch-on)}
 button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 @media (max-width:440px) {
   .pin-controls {flex-direction:column-reverse;align-items:end;gap:6px}

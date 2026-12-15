@@ -23,7 +23,7 @@ window.CentletCloud=(()=>{
     const palette=dark?'dark':'light';
     document.documentElement.dataset.theme=palette;
     document.querySelector('meta[name="color-scheme"]').content=palette;
-    document.querySelector('meta[name="theme-color"]').content=dark?'#08182d':'#e8f2ff';
+    document.querySelector('meta[name="theme-color"]').content=dark?'#000000':'#e8f2ff';
   }
   // This hint contains no identity or credentials. Account state remains gated by the server.
   if(performance.getEntriesByType('navigation')[0]?.type==='reload')setAppearance(history.state?.centlet?.theme);
@@ -124,25 +124,6 @@ window.CentletCloud=(()=>{
     const {bytes,mime}=await api('file',{key,rev});
     return new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:mime});
   }
-  // Keep receipt previews inside Centlet's session lifecycle. The address
-  // bar never contains a receipt identifier, file name or access token.
-  async function preview(load,name){
-    const child=window.open('/preview.html','_blank');
-    if(!child)throw Error('Preview blocked.');
-    let finish;
-    const ready=new Promise(resolve=>{finish=resolve;});
-    const receive=e=>{
-      if(e.origin===location.origin&&e.source===child&&e.data==='preview-ready')finish(true);
-    };
-    window.addEventListener('message',receive);
-    const timer=setTimeout(()=>finish(false),20000);
-    try{
-      const [ok,source]=await Promise.all([ready,load()]);
-      if(!ok||stopped||cloud.locked||child.closed)throw Error('Preview unavailable.');
-      child.postMessage({source,name,id:cloud.user.id},location.origin);
-    }catch(e){child.close();throw e;}
-    finally{clearTimeout(timer);window.removeEventListener('message',receive);}
-  }
   function problem(error){
     blocked=true;
     sync.hidden=false;
@@ -162,7 +143,16 @@ window.CentletCloud=(()=>{
       const {rev}=await api('save',{ledger,files,rev:cloud.user.rev});
       cloud.user.rev=rev;
       accept?.(ledger);
-    }).catch(e=>{problem(e);throw e;}).finally(()=>{
+    }).catch(e=>{
+      // A staged form hasn't changed local state. Leave the draft open and
+      // allow a manual retry at this same revision. A lost acknowledgement
+      // will result in a conflict instead of replaying an accepted write.
+      if(accept&&!blocked&&!stopped&&(!e.status||e.status===400||e.status===429||e.status>=500)){
+        e.retryable=e.status!==400;
+        queue=Promise.resolve();
+      }else problem(e);
+      throw e;
+    }).finally(()=>{
       pending--;if(!pending&&!blocked)sync.hidden=true;
     });
     queue.catch(()=>{});
@@ -262,5 +252,5 @@ window.CentletCloud=(()=>{
     window.addEventListener('online',poll);
     setInterval(()=>{if(expired())lock();else if(Date.now()-previous>=20000)poll();},1000);
   }
-  return Object.assign(cloud,{api,reload,retire,logout,currency,backupAction,download,preview,change,commit,monitor,announce:()=>bus?.postMessage('reload')});
+  return Object.assign(cloud,{api,reload,retire,logout,currency,backupAction,download,change,commit,monitor,announce:()=>bus?.postMessage('reload')});
 })();

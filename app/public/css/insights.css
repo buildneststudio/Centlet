@@ -1,10 +1,7 @@
 .chart-area {position:relative}
-.chart-area .expand-report {
-  position:absolute;top:2px;right:10px;z-index:1;width:36px;height:36px;
-  background:color-mix(in srgb,var(--soft) 70%,transparent);color:var(--blue)
-}
+.chart-tools {position:absolute;top:2px;right:10px;z-index:1;display:flex;gap:6px}
+@media(pointer:coarse), (max-width:900px) {.chart-tools {gap:9px}}
 .expand-report .icon,.btn.action-glyph .icon {width:18px;height:18px}
-.expand-report:hover {background:var(--blue-soft)}
 .expand-report .icon {transition:transform .25s}
 .expand-report:hover .icon {transform:scale(1.13)}
 .btn.action-glyph {
@@ -25,7 +22,9 @@
 .dialog-content:has(.insights) h2 small,.ins-price small {
   display:block;font-size:15px;color:var(--muted);letter-spacing:0;font-weight:450;margin-top:6px
 }
-.ins-period {position:relative;margin-left:auto;flex:none}
+.ins-period {position:relative;flex:none}
+.ins-dates[hidden] + .report-pdf {margin-left:auto}
+.report-pdf[hidden] + .ins-period {margin-left:auto}
 .ins-period > .icon {position:absolute;left:12px;pointer-events:none;width:18px;height:18px}
 .ins-period .select-trigger {padding:8px 12px 8px 39px;width:auto;min-height:39px;gap:12px;font-size:15px;font-weight:600}
 .period-sheet .dialog-content,.picker-panel.period-sheet[data-side] .dialog-content {
@@ -80,6 +79,7 @@
   flex:none;isolation:isolate;display:flex;position:relative;padding:3px;gap:2px;background:var(--blue-soft);
   border-radius:15px;overflow-x:auto;scrollbar-width:none;overscroll-behavior:contain
 }
+[data-theme=dark] .ins-tabs {background:var(--soft)}
 .ins-tabs button {
   font-size:16px;color:var(--text);font-weight:530;white-space:nowrap;flex:1 0 0;padding:10px 8px;
   border-radius:12px;transition:background .2s,color .2s;outline-offset:-2px
@@ -183,7 +183,6 @@ button.ins-row:hover {color:var(--blue)}
   .ins-dates > div {display:flex;align-items:center;gap:7px;flex:auto}
   .ins-dates .choice-field {margin:0;width:auto;min-height:39px;padding:8px 10px;gap:6px;font-size:14px}
   .ins-dates .choice-field .icon {width:17px;height:17px}
-  .ins-dates:not([hidden]) + .ins-period {margin-left:0}
   .ins-body section:has(.ins-list) {
     --split-gap:clamp(18px,2vw,38px);
     display:grid;height:100%;grid-template-columns:minmax(0,1fr) max(32%,318px);
@@ -245,7 +244,7 @@ button.ins-row:hover {color:var(--blue)}
   .ins-node span {max-width:100%}
 }
 @media (max-width:700px) {
-  .chart-area .expand-report {right:0}
+  .chart-tools {right:0}
   #dialog-root > dialog:has(.insights) {
     margin:auto 0 0;inset:0;width:100%;height:100dvh;max-height:100dvh;border-radius:0
   }
@@ -286,6 +285,14 @@ button.ins-row:hover {color:var(--blue)}
   .ins-source .ins-node {font-size:13px;width:26%;padding-inline:6px}
   .ins-target .ins-node {font-size:13px;width:38%;padding-inline:8px}
   .ins-node strong {max-width:100%}
+}
+@media (max-width:410px) {
+  .ins-period > .icon {display:none}
+  .ins-period .select-trigger {padding-inline:7px;gap:3px}
+}
+@media (max-width:350px) {
+  #dialog-root .dialog-content:has(.insights) h2 {font-size:21px}
+  .ins-period .select-trigger {font-size:12px;padding-inline:5px}
 }
 /* Animate chart geometry once per view. Keep the scales and labels still. */
 @media (prefers-reduced-motion:no-preference) {

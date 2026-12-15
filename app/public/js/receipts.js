@@ -96,13 +96,16 @@ window.CentletReceipts = (() => {
       }
       list.innerHTML = files.map((f,i)=>{
         const label=esc(types[f.type]+' '+(i+1)+', '+f.name);
-        const downloadOnly=['image/heic','image/heif'].includes(f.type);
+        const isPDF=f.type==='application/pdf';
+
         return `<div class="attachment">
-          <button class="receipt-open" type="button" data-view="${i}" aria-label="${downloadOnly?'Download':'Open'} ${label}">
-            <span class="thumb">${icon('file')}<small>${types[f.type]}</small></span>
+          <button class="receipt-open" type="button" data-view="${i}" aria-label="Open ${label}">
+            <span class="thumb">${isPDF?icon('pdf','pdf-thumb'):`${icon('file')}<small>${types[f.type]}</small>`}</span>
+            <span class="entry-copy"><span class="entry-title">${esc(f.name)}</span>
+              <span class="entry-meta">${types[f.type]} · Preview</span></span>${icon('zoom')}
           </button>
           <div class="file-actions">
-            <button class="icon-button" type="button" data-get="${i}" aria-label="Download ${label}">${icon('download')}</button>
+            <button class="icon-button${isPDF?' pdf-button':''}" type="button" data-get="${i}" aria-label="Download ${label}" title="${isPDF?'Download PDF':'Download'}">${icon(isPDF?'pdf':'download')}</button>
             ${input?`<button class="icon-button" type="button" data-remove-file="${i}" aria-label="Remove ${label}">${icon('close')}</button>`:''}
           </div>
         </div>`;
@@ -157,9 +160,7 @@ window.CentletReceipts = (() => {
       error('');
       const file=files[Number(b.dataset.view ?? b.dataset.get)];
       try {
-        if('view' in b.dataset && !['image/heic','image/heif'].includes(file.type)){
-          return await window.CentletCloud.preview(()=>blob(file),downloadName(file));
-        }
+        if('view' in b.dataset)return preview(files,Number(b.dataset.view),icon);
         const url=URL.createObjectURL(await blob(file));
         const a=document.createElement('a');
         a.href=url;
@@ -171,5 +172,11 @@ window.CentletReceipts = (() => {
     draw();
     return files;
   }
-  return {field,summary,bind,commit,restore,validAttachments};
+  function preview(files,index,icon){
+    window.CentletViewer({icon,index,count:files.length,load:async i=>{
+      const file=files[i];
+      return {name:downloadName(file),source:await blob(file)};
+    }});
+  }
+  return {field,summary,bind,commit,restore,validAttachments,preview};
 })();

@@ -98,7 +98,6 @@
 .budget-name {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:7px;row-gap:2px}
 .budget-name .label {font-weight:550;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .budget-name .icon {grid-row:span 2;color:var(--tint);width:1.28em;height:1.28em;stroke-width:2.1}
-[data-theme=dark] .budget-name .icon {color:color-mix(in srgb,var(--tint) 80%,white)}
 .budget-limit .icon {display:block;margin-left:auto;color:var(--blue);width:1.25em;height:1.25em}
 .budget-row small {display:block;font-size:12px;font-weight:450;line-height:1.2}
 .budget-limit small {color:var(--muted)}
@@ -159,7 +158,7 @@
   .budget-head span {font-size:11px}
   .budget-name .icon {display:none}
   .budget-name {grid-template-columns:minmax(0,1fr)}
-  .insights:has([data-report-tab=budget]) .ins-tabs button {padding-inline:4px}
+  .insights:has([data-report-tab=budget]) .ins-tabs button {padding-inline:clamp(2px,6vw - 17.5px,4px);letter-spacing:-.03em}
   .budget-metrics .metric > span > .icon {display:none}
 }
 @media(prefers-reduced-motion:no-preference){

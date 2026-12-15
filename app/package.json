@@ -1,6 +1,6 @@
 {
   "name": "centlet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "scripts": {
@@ -11,6 +11,8 @@
     "@zxcvbn-ts/language-common": "4.2.0",
     "nodemailer": "10.6.6",
     "otpauth": "9.6.0",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "6.5.438",
     "pg": "8.23.1",
     "qrcode": "1.5.4",
     "yauzl": "3.4.0",

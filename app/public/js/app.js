@@ -12,6 +12,7 @@
   let budgetView = false; // Deliberately excluded from the saved view on refresh.
   const showingBudget=()=>chart===0 && state().budgetEnabled && budgetView;
   let sliceId = null;
+  let categoryView = null;
   let fullActivity = false;
   let fullUpcoming = false;
   let subscriptionTab = 'active', paymentFilter = 'all';
@@ -19,6 +20,8 @@
   let activityType = 'all';
   let activityCategory = '', planCategory = '', categoryQuery = '';
   let debtTab = 'open', debtDirection = 'owe', expenseTab = 'all';
+  let expensesGrouped = false;
+  let recordView = null;
   let planQuery = '', debtQuery = '';
   const openSettings = new Set();
   let backupTab = null;
@@ -34,6 +37,7 @@
   const repayments = debt => debt.payments;
   function changeMonth(key,focus) {
     const direction=key>month?1:-1;
+    if(categoryView)categoryView.restore=null;
     month=key;
     sliceId=null;
     render(focus,direction);
@@ -55,14 +59,16 @@
   const cycles = [['weekly','Weekly'], ['monthly','Monthly'], ['quarterly','Quarterly'], ['yearly','Annually'], ['once','One time']];
   const frequencyLabel = freq => cycles.find(([k])=>k===freq)?.[1] || '';
   const receipts = window.CentletReceipts;
+  const ledgerViews=window.createLedgerViews({icon,esc,store,number,money,category,formatDate,frequencyLabel,receipts,remaining});
   const pickers = window.createPickers({store,icon,esc,formatDate});
-  const budgets=window.CentletBudgets.create({state,icon,esc,number,money,unit,pickers,render:renderKeepingLegend,notify,amountError,ask});
+  const budgets=window.CentletBudgets.create({state,icon,esc,number,money,unit,pickers,render:renderKeepingLegend,notify,amountError,ask,categoryLink});
+  const monthly=window.createMonthly({state,icon,esc,number,money,band,openDialog,openCategory});
   const reminders = window.createReminders({store,esc,icon,notify,render,openDialog,upcomingItems,upcomingRow,topbarPopover,
     openItem:(action,id)=> action==='subscription-detail' ? subscriptionDetail(id) : debtDetail(id)});
   const categoryFilter = id => {
     const label=id ? 'Filter by category, '+esc(category(id).name) : 'Filter by category';
     return `<button class="icon-button tool-button filter-field ${id?'is-filtered':''}" data-action="filter-category"
-      aria-haspopup="dialog" aria-label="${label}" title="${label}">${icon('list')}</button>`;
+      aria-haspopup="dialog" aria-label="${label}" title="${label}">${icon(page==='expenses'?'filter':'list')}</button>`;
   };
   const nav = [ ['overview', 'Home', 'home'], ['expenses', 'Expenses', 'wallet'], ['subscriptions', 'Subscriptions', 'calendar'], ['debts', 'Debts', 'layers'] ];
 
@@ -71,7 +77,7 @@
   function rememberView() {
     const view = {page, month, theme:state().theme};
     if (page === 'overview') view.chart = chart;
-    if (page === 'expenses') view.expenseTab = expenseTab;
+    if (page === 'expenses') Object.assign(view, {expenseTab, expensesGrouped});
     if (page === 'subscriptions') Object.assign(view, {subscriptionTab, paymentFilter});
     if (page === 'debts') Object.assign(view, {debtDirection, debtTab});
     if (page === 'settings') Object.assign(view, {sections: [...openSettings], backupTab});
@@ -86,6 +92,7 @@
     if (typeof view.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(view.month)) month = view.month;
     if (Number.isInteger(view.chart) && chartTypes[view.chart]) chart = view.chart;
     if (['personal','subscriptions'].includes(view.expenseTab)) expenseTab = view.expenseTab;
+    expensesGrouped = page === 'expenses' && view.expensesGrouped === true;
     if (['paused','completed'].includes(view.subscriptionTab)) subscriptionTab = view.subscriptionTab;
     if (['due','paid'].includes(view.paymentFilter)) paymentFilter = view.paymentFilter;
     if (view.debtDirection === 'owed') debtDirection = 'owed';
@@ -98,11 +105,36 @@
     }
   }
 
-  function notify(message) {
+  // Each inverse touches only the affected records. Both the local snapshot
+  // check and the server revision check must still pass before it is applied.
+  function restoreRecord(records,id,previous) {
+    const index=records.findIndex(item=>item.id===id);
+    if(index<0)throw new Error('This record is no longer available.');
+    if(previous)records[index]=previous;
+    else records.splice(index,1);
+  }
+  function notify(message,undo,afterUndo) {
     toastNode.textContent = message;
+    if(undo){
+      const button=document.createElement('button');
+      button.textContent='Undo';
+      const ledger=state();
+      button.onclick=async()=>{
+        if(ledger!==state()){notify('Records changed. Undo is no longer available.');return;}
+        button.disabled=true;
+        try{
+          await receipts.commit([],()=>store.update(undo));
+          afterUndo?.();
+          renderInPlace();
+          reminders.schedule();
+          notify('Change undone');
+        }catch{notify('Could not confirm undo. Check your sync status.');}
+      };
+      toastNode.append(button);
+    }
     toastNode.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastNode.classList.remove('show'), 3000);
+    toastTimer = setTimeout(() => {toastNode.classList.remove('show');toastNode.querySelector('button')?.remove();}, undo?10000:3000);
   }
   function save(change) {
     try { store.update(change); return true; }
@@ -142,7 +174,7 @@
     return `<div class="app-shell">
       <header class="topbar">
         <button class="brand" data-page="overview" aria-label="Centlet Home">${window.CentletCloud.logo}</button>
-        ${page === 'overview' && chart === 2 ? '<div class="current-label">Current balances</div>' : ['overview','expenses'].includes(page) ? monthPicker() : ''}
+        ${recordView?'':page === 'overview' && chart === 2 ? '<div class="current-label">Current balances</div>' : ['overview','expenses'].includes(page) ? monthPicker() : ''}
         <div class="utilities">
           <button class="icon-button lock-now" data-action="account-menu" title="App lock and sign out" aria-label="App lock and sign out" aria-haspopup="menu" aria-expanded="false">${icon('lock')}</button>
           ${reminders.bell()}
@@ -150,7 +182,7 @@
           <button class="icon-button ${page === 'settings' ? 'chosen' : ''}" data-page="settings" aria-label="Settings">${icon('settings')}</button>
         </div>
       </header>
-      <main>${page==='overview'?reminders.prompt():''}${content}</main>
+      <main>${page==='overview'&&!categoryView&&!recordView?reminders.prompt():''}${content}</main>
       <div class="dock">
         <nav class="bottom-nav" aria-label="Main navigation"><span class="nav-lens" aria-hidden="true"></span>${links}</nav>
         <div class="quick-menu" id="add-menu" role="group" aria-label="Add new" hidden>
@@ -158,7 +190,7 @@
           <button data-action="add-subscription"><span class="entry-icon" style="--tint:#0cb99c">${icon('calendar')}</span>Add subscription</button>
           <button data-action="add-debt"><span class="entry-icon" style="--tint:#9973fa">${icon('layers')}</span>Add debt</button>
         </div>
-        <button class="dock-add" data-action="add-${add}" aria-label="Add ${add}">${icon('plus')}<span>Add ${add}</span></button>
+        <button class="dock-add" ${recordView||categoryView?'hidden':''} data-action="add-${add}" aria-label="Add ${add}">${icon('plus')}<span>Add ${add}</span></button>
       </div>
     </div>`;
   }
@@ -175,62 +207,6 @@
       <button class="icon-button" data-action="next-month" aria-label="Next month">${icon('right')}</button>
     </div>`;
   }
-  // Bound the number of live DOM nodes without changing the totals or
-  // limiting search to the visible page. Each list can page independently.
-  const lists=new Map();
-  function listRows(key,items,row){
-    const {top,body}=pageList(key,items,row);
-    return top+body;
-  }
-  const toolbarPager=top=>`<div class="toolbar-pages">${top}</div>`;
-  function pageList(key,items,row){
-    const size=50;
-    if(items.length<=size) {
-      lists.delete(key);
-      return {top:'',body:items.map(row).join('')};
-    }
-    const last=Math.floor((items.length-1)/size);
-    const build=index=>{
-      const start=index*size,end=Math.min(start+size,items.length);
-      const jump=(target,label,glyph)=>`<button type="button" class="icon-button" data-list="${key}" data-jump="${target}"
-        aria-label="${label} page" ${index===target?'disabled':''}>${icon(glyph)}</button>`;
-      const format=n=>n.toLocaleString('en-US');
-      const range=start+1===end ? format(end) : `${format(start+1)}–${format(end)}`;
-      const controls=`<div class="list-pages" role="group" aria-label="Page navigation">
-        ${jump(0,'First','first')}${jump(Math.max(index-1,0),'Previous','left')}
-        <span>${range} of ${format(items.length)}</span>
-        ${jump(Math.min(index+1,last),'Next','right')}${jump(last,'Last','last')}</div>`;
-      return {top:controls,body:items.slice(start,end).map(row).join('')+controls};
-    };
-    lists.set(key,build);
-    return build(0);
-  }
-  document.addEventListener('click',event=>{
-    const button=event.target.closest('[data-jump]');
-    if(!button) return;
-    const panel=button.closest('.ledger-panel,.records');
-    const list=button.closest('.entry-list') || panel?.querySelector('.entry-list');
-    const toolbar=panel?.querySelector('.toolbar-pages');
-    const build=lists.get(button.dataset.list);
-    if(!list||!build)return;
-    const label=button.getAttribute('aria-label');
-    const {top,body}=build(Number(button.dataset.jump));
-    if(toolbar) toolbar.innerHTML=top;
-    list.innerHTML=(toolbar?'':top)+body;
-    list.scrollTop=0;
-    const parent=list.closest('.dialog-content');
-    if (parent) {
-      if(list.getBoundingClientRect().top<parent.getBoundingClientRect().top+60) list.scrollIntoView({block:'nearest'});
-    } else {
-      const anchor=panel?.querySelector('.toolbar .list-tools') || list;
-      if(anchor.getBoundingClientRect().top<0) {
-        if(panel) window.scrollTo(0,0);
-        else list.scrollIntoView({block:'start'});
-      }
-    }
-    const controls=toolbar||list;
-    if(!event.detail) (controls.querySelector(`[aria-label="${label}"]:enabled`)||controls.querySelector('button:enabled'))?.focus({preventScroll:true});
-  });
   let activityCache;
   function allActivity() {
     const data=state();
@@ -241,8 +217,9 @@
     activityCache={data,key:month,rows};
     return rows;
   }
+  const briefDate=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
   const shortDate = date => date === today() ? 'Today' : date === store.addDays(today(), -1) ? 'Yesterday' :
-    store.parseDate(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    briefDate.format(store.parseDate(date));
   function activityRow(item, compact = false) {
     const isDebt = item.activityType === 'debt';
     const incoming = item.type === 'income';
@@ -321,14 +298,17 @@
       const value = chart === 2 ? slice.amount + ' open' : money(slice.amount);
       return `<g role="button" tabindex="0" data-action="slice" data-index="${i}" aria-pressed="${selected}"
         aria-label="${esc(slice.name)}, ${value}" class="slice ${selection && !selected ? 'faded' : ''}">
-        <path d="${path}" fill="${slice.color}"/><path d="${path}" fill="url(#polish)" pointer-events="none"/>
+        <path data-segment="${esc(slice.id)}" d="${path}" color="${slice.color}" fill="currentColor"/><path class="polish" d="${path}" fill="url(#polish)" pointer-events="none"/>
       </g>`;
     }).join('');
     const value = selection?.amount ?? report.total;
     const display = chart === 2 ? String(value) : number(value);
     return `<div class="chart-area" role="group" aria-label="${title} chart, ${chart + 1} of 3" aria-roledescription="carousel">
       ${!chart&&state().budgetEnabled?`<label class="budget-toggle"><span class="switch"><input type="checkbox" id="budget-view" role="switch" autocomplete="off" ${allowances?'checked':''}><span></span></span>Budget</label>`:''}
-      <button class="icon-button expand-report" data-action="expand-report" title="Open reports" aria-label="Open ${title} report">${icon('expand')}</button>
+      <div class="chart-tools">
+        ${!chart?`<button type="button" class="icon-button pdf-button chart-pdf" data-action="monthly-pdf" aria-label="View monthly PDF" title="View monthly PDF">${icon('pdf')}</button>`:''}
+        <button class="icon-button expand-report" data-action="expand-report" title="Open reports" aria-label="Open ${title} report">${icon('expand')}</button>
+      </div>
       <div class="dial">
         ${allowances?budgets.ring(report.total,allowances.get('')):`<svg class="ring" viewBox="0 0 300 300" role="group" aria-label="${title} breakdown">
           <defs><radialGradient id="polish" gradientUnits="userSpaceOnUse" cx="150" cy="150" r="127">
@@ -342,7 +322,7 @@
         </svg>
         <div class="dial-copy" aria-live="polite">
           <span title="${esc(selection?.name || label)}">${esc(selection?.name || label)}</span>
-          <strong style="--digits:${Math.max(8,display.length)}">${display}</strong>
+          <strong data-figure="summary" style="--digits:${Math.max(8,display.length)}">${display}</strong>
           <small>${chart === 2 ? (value === 1 ? 'account' : 'accounts') : esc(state().currency)}</small>
         </div>`}
       </div>
@@ -363,19 +343,22 @@
   }
   function legend(report, selection) {
     const rows = report.slices.map((slice, i) =>
-      `<button class="legend-row" style="--tint:${slice.color}" data-action="slice" data-index="${i}" aria-pressed="${slice === selection}">
+      `${!chart?'<div class="spending-line">':''}<button class="legend-row" style="--tint:${slice.color}" data-action="slice" data-index="${i}" aria-pressed="${slice === selection}">
         ${icon(slice.icon)}<span class="label" title="${esc(slice.name)}">${esc(slice.name)}</span>
         <span class="share">${chart === 2 ? slice.amount + ' open' : (slice.amount / report.total * 100).toFixed(1) + '%'}</span>
         <b>${number(slice.balance ?? slice.amount)}</b>
-      </button>`).join('');
+      </button>${!chart?categoryLink(slice)+'</div>':''}`).join('');
     const showShare=!chart&&state().budgetEnabled;
-    return `<div class="legend ${showShare?'budget-legend':''}">
+    return `<div class="legend ${showShare?'budget-legend':''} ${!chart?'spending-legend':''}">
       <div class="panel-header"><h2>${report.byFrequency ? 'By renewal frequency' : chartTypes[chart][3]}</h2><span class="unit">${esc(state().currency)}</span></div>
       ${chart === 2 ? `<span class="mobile-unit">Balances in ${esc(state().currency)}</span>` : ''}
       ${showShare?'<div class="budget-head"><span>Category</span><span>Share</span><span>Spent</span></div><div class="budget-scroll">':''}
       ${rows || `<p class="empty">${chartTypes[chart][4]}</p>`}
       ${showShare?'</div>':''}
     </div>`;
+  }
+  function categoryLink(group){
+    return `<button type="button" class="category-link" data-action="category-detail" data-id="${esc(group.id)}" aria-label="View ${esc(group.name)} details" title="View ${esc(group.name)} details">${icon('right')}</button>`;
   }
   const link = (text, action) => `<button class="text-link" data-action="${action}">${text}${icon('right')}</button>`;
   function detailRow(item) {
@@ -387,9 +370,7 @@
         <span class="entry-meta">${item.direction === 'owe' ? 'I owe' : 'Owed to me'}${item.nextDue ? ' · ' + formatDate(item.nextDue) : ''}</span></span>
       <span class="entry-amount ${item.direction==='owe'?'cash-out':'cash-in'}">${number(item.amount)}</span></button>`;
   }
-  function activityPanel() {
-    const onHome = page === 'overview';
-    const expanded = !onHome || fullActivity;
+  function activityRows(onHome,expanded) {
     let rows = allActivity();
     if (!onHome) {
       rows = rows.filter(item => item.type === 'expense');
@@ -402,22 +383,38 @@
       const query = activityQuery.trim().toLowerCase();
       if (query) rows = rows.filter(item => `${item.description || ''} ${item.note || ''} ${item.categoryId ? category(item.categoryId).name : ''}`.toLowerCase().includes(query));
     }
-    const records=pageList('activity',expanded ? rows : rows.slice(0,6),item=>activityRow(item,!expanded));
+    return rows;
+  }
+  function activityPanel() {
+    const onHome=page==='overview',expanded=!onHome||fullActivity;
+    const rows=activityRows(onHome,expanded);
+    const expenseReport=!onHome&&expensesGrouped?reports.groupExpenses(state(),rows):null;
+    const records=expenseReport?ledgerViews.groups(expenseReport):
+      ledgerViews.rows(expanded?rows:rows.slice(0,6),item=>activityRow(item,!expanded));
+    const noActivity=activityQuery||activityCategory||activityType!=='all'||(!onHome&&expenseTab!=='all')
+      ?'No matches. Try another search or clear your filters.':'Add your first entry to see this month’s activity.';
     const filters = [['all','All activity'],['expense','Expenses'],['income','Income'],['debt','Debt payments']];
     return `<section class="panel list-panel activity-panel ${onHome ? '' : 'ledger-panel'} ${expanded ? 'expanded' : ''}">
+      ${onHome?'':'<div class="ledger-controls">'}
       <div class="panel-header">
         <h2>${onHome ? (expanded ? 'All activity' : 'Recent activity') : 'Expenses'}</h2>
-        ${onHome ? link(expanded ? 'Show less' : 'View all','all-activity') : `<span class="unit">${rows.length.toLocaleString('en-US')} · ${esc(state().currency)} ${number(rows.reduce((n,r)=>n+r.amount,0))}</span>`}
+        ${onHome ? link(expanded ? 'Show less' : 'View all','all-activity') : `<span class="unit" data-figure="total">${rows.length.toLocaleString('en-US')} · ${money(expenseReport?.total ?? rows.reduce((n,r)=>n+r.amount,0))}</span>`}
       </div>
       ${expanded ? `<div class="toolbar">
         ${onHome?'':statusTabs('expense-tab',[['all','All'],['personal','Personal expenses'],['subscriptions','Subscriptions']],expenseTab)}
-        ${onHome?'':toolbarPager(records.top)}
         <div class="list-tools">
-        ${searchField('activity-search',onHome?'activity':'expenses',activityQuery)}
+        ${onHome ? '' : statusTabs('expense-view',[['date','List by date','list'],['category','Group by category','groups']],expensesGrouped?'category':'date','Expense view')}
+        ${onHome ? searchField('activity-search','activity',activityQuery) : searchToggle('activity-search','Search expenses',activityQuery)}
         ${onHome ? `<select id="activity-type" aria-label="Filter activity">${selectOptions(filters,activityType)}</select>` : ''}
         ${!onHome || activityType!=='debt' ? categoryFilter(activityCategory) : ''}</div>
       </div>` : ''}
-      <div class="entry-list">${rows.length ? (onHome?records.top:'')+records.body : '<p class="empty">No matching entries this month.</p>'}</div>
+      ${onHome ? '' : `<div class="search-wrap expense-search"${activityQuery?'':' hidden'}>
+        ${icon('search')}
+        <input id="activity-search" type="search" value="${esc(activityQuery)}" placeholder="Search expenses" aria-label="Search expenses">
+        <button type="button" class="icon-button" data-close-search aria-label="Close search" title="Close search">${icon('close')}</button>
+      </div>`}
+      ${onHome?'':'</div>'}
+      <div class="entry-list">${records || `<p class="empty">${noActivity}</p>`}</div>
     </section>`;
   }
   function overview() {
@@ -430,55 +427,89 @@
     return `<div class="home ${selection ? 'filtered' : ''} ${chart === 0 ? 'spending' : ''}">
       <section class="dashboard panel ${metrics ? '' : 'no-metrics'} ${!chart&&state().budgetEnabled?'budget-ready':''}" aria-label="Summary">
         ${dial(report,selection,allowances)}${metrics}${allowances?budgets.legend(report,allowances):legend(report,selection)}
+        ${chart===0?monthly.insight(month,!!allowances):''}
       </section>
       <div class="overview-bottom">
         ${selection ? `<section class="panel list-panel matches" aria-live="polite">
           <div class="panel-header"><h2>${esc(selection.name)}</h2><button class="text-link" data-action="clear-slice">Show all ${icon('close')}</button></div>
-          <div class="entry-list">${listRows('matching',selection.rows,detailRow)}</div>
+          <div class="entry-list">${ledgerViews.rows(selection.rows,detailRow)}</div>
         </section>` : ''}
         ${selection ? '' : chart === 2 ? `<section class="panel list-panel"><div class="panel-header"><h2>Open debts</h2><button class="text-link" data-page="debts">View all ${icon('right')}</button></div>
-          <div class="entry-list">${listRows('balances',report.slices.flatMap(group => group.rows),detailRow) || '<p class="empty">No open debts.</p>'}</div></section>` : activityPanel()}
+          <div class="entry-list">${ledgerViews.rows(report.slices.flatMap(group => group.rows),detailRow) || '<p class="empty">No open debts.</p>'}</div></section>` : activityPanel()}
         <section class="panel list-panel upcoming">
           <div class="panel-header"><h2>${fullUpcoming ? 'Payment schedule' : 'Upcoming'}</h2>${upcoming.length ? link(fullUpcoming ? 'Show less' : 'View all','all-upcoming') : ''}</div>
           ${fullUpcoming && upcoming.length ? '<p class="schedule-note">Next payment for each active plan or debt with a due date.</p>' : ''}
-          <div class="entry-list">${upcoming.length ? listRows('upcoming',fullUpcoming ? upcoming : upcoming.slice(0,4),upcomingRow) : '<p class="empty">No upcoming payments.</p>'}</div>
+          <div class="entry-list">${upcoming.length ? ledgerViews.rows(fullUpcoming ? upcoming : upcoming.slice(0,4),upcomingRow) : '<p class="empty">No upcoming payments.</p>'}</div>
         </section>
       </div>
     </div>`;
   }
+  // A pinned filter can change the result set from far down the page.
+  // Bring the first match up to the controls without moving a visible top bar.
+  function startResults(){
+    const panel=root.querySelector('main > :is(.ledger-panel,.records)');
+    if(panel?.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start',behavior:'instant'});
+  }
+  // Only replace the results. Both sliding controls and the search field stay live.
+  function refreshActivity() {
+    const panel = root.querySelector('main .activity-panel');
+    const template = document.createElement('template');
+    template.innerHTML = activityPanel();
+    const list = template.content.querySelector('.entry-list');
+    panel.querySelector('.entry-list').replaceWith(list);
+    if (page === 'expenses') {
+      panel.querySelector('.unit').replaceWith(template.content.querySelector('.unit'));
+      startResults();
+    }
+    return list;
+  }
+  function searchToggle(id,label,value) {
+    return `<button class="icon-button tool-button" type="button" data-search-toggle aria-expanded="${!!value}" aria-controls="${id}"
+      title="${label}" aria-label="${label}">${icon('search')}</button>`;
+  }
   function searchField(id,subject,value) {
     const label='Search '+subject;
     return `<div class="search-wrap compact-search${value?' is-open':''}">
-      <button class="icon-button tool-button" type="button" data-search-toggle aria-expanded="${!!value}" aria-controls="${id}"
-        title="${label}" aria-label="${label}">${icon('search')}</button>
+      ${searchToggle(id,label,value)}
       <input id="${id}" type="search" value="${esc(value)}" placeholder="${label}" aria-label="${label}" ${value?'':'inert'}>
     </div>`;
   }
   function expandSearch(box,open) {
     const input=box.querySelector('input');
-    box.classList.toggle('is-open',open);
-    input.inert=!open;
-    box.querySelector('button').setAttribute('aria-expanded',String(open));
-    if(open) input.focus({preventScroll:true});
+    const toggle=(box.closest('.ledger-panel') || box).querySelector('[data-search-toggle]');
+    if (box.classList.contains('expense-search')) box.hidden=!open;
+    else {
+      box.classList.toggle('is-open',open);
+      input.inert=!open;
+    }
+    toggle.setAttribute('aria-expanded',String(open));
+    if (open) input.focus({preventScroll:true});
+    return toggle;
+  }
+  function closeSearch(box) {
+    const input=box.querySelector('input');
+    if(input.value){
+      input.value='';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    expandSearch(box,false).focus({preventScroll:true});
   }
   root.addEventListener('focusout',event=>{
     const box=event.target.closest('.compact-search');
     if(box && !box.contains(event.relatedTarget) && !box.querySelector('input').value) expandSearch(box,false);
   });
   root.addEventListener('keydown',event=>{
-    const box=event.target.closest('.compact-search');
+    const box=event.target.closest('.compact-search,.expense-search');
     if(!box || event.key!=='Escape') return;
     event.preventDefault();
-    const input=box.querySelector('input');
-    if(input.value){
-      input.value='';
-      input.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    box.querySelector('button').focus({preventScroll:true});
-    expandSearch(box,false);
+    closeSearch(box);
   });
-  function statusTabs(action,options,selected) {
-    return `<div class="segmented tab-count-${options.length}" data-group="${action}">${options.map(([value,label])=>`<button class="${selected===value?'active':''}" aria-pressed="${selected===value}" data-action="${action}" data-tab="${value}">${label}</button>`).join('')}</div>`;
+  function statusTabs(action,options,selected,groupLabel='') {
+    const group=groupLabel ? ` role="group" aria-label="${esc(groupLabel)}"` : '';
+    return `<div class="segmented tab-count-${options.length}" data-group="${action}"${group}>${options.map(([value,label,glyph])=>{
+      const name=glyph ? ` aria-label="${esc(label)}" title="${esc(label)}"` : '';
+      return `<button type="button" class="${selected===value?'active':''}" aria-pressed="${selected===value}" data-action="${action}" data-tab="${value}"${name}>${glyph ? icon(glyph) : esc(label)}</button>`;
+    }).join('')}</div>`;
   }
   function subscriptions() {
     const query=planQuery.trim().toLowerCase();
@@ -496,11 +527,11 @@
     const summary=metric==='next30' && subscriptionTab!=='active'
       ? `<span>${icon('calendar')} ${subscriptionTab==='paused'?'Paused':'Completed'} subscriptions</span><strong>${items.length}</strong>`
       : `<span>${icon(metric==='paid'?'check':'calendar')} ${label}</span><strong>${number(total)}</strong>`;
-    const rows = pageList('subscriptions',items,sub=>{
+    const rows = ledgerViews.rows(items,sub=>{
       const cat = category(sub.categoryId);
       const defaultPlan=cat.id==='subscriptions'&&cat.icon==='calendar';
       const glyph = !defaultPlan?cat.icon:/music/i.test(sub.name)?'music':/cloud/i.test(sub.name)?'cloud':/domain/i.test(sub.name)?'globe':cat.icon;
-      const tint = defaultPlan?reports.colorAt(state().subscriptions.indexOf(sub)):cat.color;
+      const tint = cat.color;
       const info=status.get(sub.id);
       const date=paymentFilter==='paid' ? formatDate(info.lastPaid) : sub.nextDue ? formatDate(sub.nextDue) : 'Completed';
       const amount=paymentFilter==='all'?sub.amount:info[paymentFilter];
@@ -521,13 +552,14 @@
         ${icon('right','row-chevron')}</button>`;
     });
     return `<section class="panel list-panel records">
-      <div class="panel-header"><h2>Subscriptions</h2><span class="unit">${esc(state().currency)}</span></div>
-      <div class="toolbar"><div class="plan-controls">${statusTabs('subscription-tab',[['active','Active'],['paused','Paused'],['completed','Completed']],subscriptionTab)}
-        ${statusTabs('payment-filter',[['all','All'],['due','Due'],['paid','Paid']],paymentFilter)}</div>
-        ${toolbarPager(rows.top)}
-        <div class="list-tools">${searchField('plan-search','subscriptions',planQuery)}${categoryFilter(planCategory)}</div></div>
+      <div class="ledger-controls">
+        <div class="panel-header"><h2>Subscriptions</h2><span class="unit">${esc(state().currency)}</span></div>
+        <div class="toolbar"><div class="plan-controls">${statusTabs('subscription-tab',[['active','Active'],['paused','Paused'],['completed','Completed']],subscriptionTab)}
+          ${statusTabs('payment-filter',[['all','All'],['due','Due'],['paid','Paid']],paymentFilter)}</div>
+          <div class="list-tools">${searchField('plan-search','subscriptions',planQuery)}${categoryFilter(planCategory)}</div></div>
+      </div>
       <div class="rollup">${summary}</div>
-      <div class="entry-list">${rows.body || `<p class="empty">${paymentFilter==='paid'?'No payments this month':paymentFilter==='due'?'Nothing due through month end':'No '+subscriptionTab+' subscriptions'}${query||planCategory?' for these filters':''}.</p>`}</div>
+      <div class="entry-list">${rows || (!state().subscriptions.length?'<p class="empty">Add a subscription to track renewals and see what’s due.</p>':`<p class="empty">${paymentFilter==='paid'?'No payments this month':paymentFilter==='due'?'Nothing due through month end':'No '+subscriptionTab+' subscriptions'}${query||planCategory?' for these filters':''}.</p>`)}</div>
     </section>`;
   }
   function debtGroup(direction, heading) {
@@ -536,7 +568,7 @@
       && d.name.toLowerCase().includes(query));
     const total=all.reduce((n,d)=>n+(debtTab==='open'?remaining(d):d.original),0);
     const out=direction==='owe';
-    const rows=pageList('debts',all,d=>{
+    const rows=ledgerViews.rows(all,d=>{
         const left = remaining(d);
         return `<button class="entry-row debt-row" data-action="debt-detail" data-id="${esc(d.id)}">
           <span class="entry-icon" style="--tint:var(--accent)">${icon(!left?'check':d.installment?'calendar':'layers')}</span>
@@ -547,23 +579,24 @@
           <span class="entry-amount ${left?(out?'cash-out':'cash-in'):''}">${number(left)}<span class="entry-meta">${left?'Remaining':'Settled'}</span></span>${icon('right','row-chevron')}
         </button>`;
     });
-    return {top:rows.top,body:`<section class="debt-list" style="--accent:var(--${out?'outgoing':'incoming'})">
+    return `<section class="debt-list" style="--accent:var(--${out?'outgoing':'incoming'})">
       <div class="rollup"><span>${icon(out?'outgoing':'incoming')} ${heading}</span><strong>${number(total)}</strong></div>
-      <div class="entry-list">${rows.body || `<p class="empty">No ${debtTab} debts${query?' match your search':' here'}.</p>`}</div></section>`};
+      <div class="entry-list">${rows || `<p class="empty">${query?'No debts match your search.':debtTab==='settled'?'Fully paid debts will appear here.':'Add a debt to track payments and the remaining balance.'}</p>`}</div></section>`;
   }
   function debts() {
     const group=debtGroup(debtDirection,debtDirection==='owe'?(debtTab==='open'?'I owe':'I paid'):(debtTab==='open'?'Owed to me':'I received'));
     return `<section class="panel list-panel records">
-      <div class="panel-header"><h2>Debts</h2><span class="unit">${esc(state().currency)}</span></div>
-      <div class="toolbar">
-        <div class="debt-controls">
-          ${statusTabs('debt-direction',[['owe','I owe'],['owed','Owed to me']],debtDirection)}
-          ${statusTabs('debt-tab',[['open','Open'],['settled','Settled']],debtTab)}
+      <div class="ledger-controls">
+        <div class="panel-header"><h2>Debts</h2><span class="unit">${esc(state().currency)}</span></div>
+        <div class="toolbar">
+          <div class="debt-controls">
+            ${statusTabs('debt-direction',[['owe','I owe'],['owed','Owed to me']],debtDirection)}
+            ${statusTabs('debt-tab',[['open','Open'],['settled','Settled']],debtTab)}
+          </div>
+          <div class="list-tools">${searchField('debt-search','debts',debtQuery)}</div>
         </div>
-        ${toolbarPager(group.top)}
-        <div class="list-tools">${searchField('debt-search','debts',debtQuery)}</div>
       </div>
-      ${group.body}
+      ${group}
     </section>`;
   }
   function categoryRows() {
@@ -635,18 +668,87 @@
     alignExpenseTabs();
     root.querySelector('.spending.filtered .dashboard')?.style.removeProperty('flex');
   });
-  function render(focus, monthDirection = 0) {
+  // Save real offsets, plus a visible record so a changed sort order or a
+  // deferred batch measured on the way back cannot move the reader.
+  function listPosition(){
+    const selector='.dashboard .legend, .dashboard .budget-scroll, .category-window';
+    const scroll=window.scrollY, offsets=Array.from(root.querySelectorAll(selector),el=>el.scrollTop);
+    const rect=root.querySelector('main')?.getBoundingClientRect();
+    const anchor=scroll&&rect&&document.elementFromPoint(rect.left+rect.width*.51,innerHeight*.44)?.closest('main .entry-row,main .group-heading');
+    const key=anchor?.dataset?.id&&`[data-action="${anchor.dataset.action}"][data-id="${CSS.escape(anchor.dataset.id)}"]`+
+      (anchor.dataset.paymentId?`[data-payment-id="${CSS.escape(anchor.dataset.paymentId)}"]`:'');
+    const top=key&&anchor.getBoundingClientRect().top;
+    return ()=>{
+      root.querySelectorAll(selector).forEach((el,i)=>{if(offsets[i])el.scrollTop=offsets[i];});
+      window.scrollTo({top:scroll,behavior:'instant'});
+      const match=key&&root.querySelector('main '+key);
+      if(match){
+        const shift=match.getBoundingClientRect().top-top;
+        if(Math.abs(shift)<innerHeight*.6)window.scrollBy({top:shift,behavior:'instant'});
+      }
+    };
+  }
+  function renderInPlace(focus){
+    const restore=listPosition();
+    render(focus,0,true);
+    restore();
+  }
+  function reveal(selector){
+    render(selector);
+    window.scrollTo({top:0,behavior:'instant'});
+    motion.detail(root.querySelector('main'));
+  }
+  function openCategory(id){
+    categoryView={id,restore:listPosition()};
+    reveal('[data-action="category-back"]');
+  }
+  function closeCategory(){
+    const {restore,id}=categoryView;
+    categoryView=null;
+    render(`[data-action="category-detail"][data-id="${CSS.escape(id)}"]`);
+    restore?.();
+    motion.detail(root.querySelector('main'),true);
+  }
+  function categoryPage(){
+    const {id}=categoryView;
+    const filtered=page==='expenses'&&!!(activityQuery.trim()||expenseTab!=='all');
+    const source=filtered?activityRows(false,true):allActivity();
+    const entries=source.filter(r=>r.type==='expense'&&r.categoryId===id);
+    const list=ledgerViews.rows(entries,item=>ledgerViews.payment(item))||
+      `<p class="empty">${filtered?'No payments match your filters.':id===store.paymentCategory.id?'Record a payment in Debts to see it here.':'Add an entry to start tracking this category.'}</p>`;
+    const back=page==='overview'?'Home':'Expenses';
+    return `<section class="panel ledger-detail category-view">
+      <header class="panel-header ledger-back"><button class="text-link" data-action="category-back">${icon('left')}${back}</button>
+        <strong class="current-item" aria-hidden="true">${esc(category(id).name)}</strong>
+        <button type="button" class="icon-button pdf-button" data-action="budget-summary" aria-label="View monthly PDF by category" title="Open the category page in this month’s report">${icon('pdf')}</button></header>
+      ${monthly.categoryDetail(month,id,entries,list,filtered)}
+    </section>`;
+  }
+  const detailTitle=new IntersectionObserver(entries=>{
+    for(const {target,boundingClientRect,rootBounds} of entries){
+      const header=target.closest('.ledger-detail')?.querySelector('.ledger-back');
+      header?.classList.toggle('condensed',boundingClientRect.bottom<(rootBounds?.top??60)+1);
+    }
+  },{rootMargin:'-60px 0px 0px 0px'});
+  function render(focus, monthDirection = 0, preserving = false) {
     dismissPopover?.();
     applyTheme();
     const categoryScroll = page === 'settings' && root.querySelector('.category-window')?.scrollTop;
-    const content = { overview, expenses: activityPanel, subscriptions, debts, settings }[page]();
-    motion.update(root, shell(content), page, nav.map(([id]) => id), monthDirection);
+    root.querySelector('main [data-plan-files]')?.releaseFiles?.();
+    detailTitle.disconnect();
+    const content = recordView?ledgerViews.history(recordView,record()):categoryView?categoryPage():{ overview, expenses: activityPanel, subscriptions, debts, settings }[page]();
+    motion.update(root, shell(content), page, nav.map(([id]) => id), monthDirection, preserving);
+    const title=root.querySelector('main .ledger-detail h1');
+    if(title)detailTitle.observe(title);
+    const host=root.querySelector('main [data-plan-files]');
+    if(host)receipts.bind(host,record().attachments,icon,esc);
     if (categoryScroll) root.querySelector('.category-window').scrollTop = categoryScroll;
     pickers.bindSelects(root.querySelector('main'));
     alignExpenseTabs();
     document.title = (nav.find(item => item[0] === page)?.[1] || 'Settings') + ' · Centlet';
     rememberView();
     const add = root.querySelector('.dock-add');
+    add.hidden=!!(recordView||categoryView);
     if (add.dataset.action === 'add-new') {
       add.setAttribute('aria-controls','add-menu');
       add.setAttribute('aria-expanded',String(!root.querySelector('#add-menu').hidden));
@@ -660,6 +762,8 @@
     }
   }
   function resetFilters() {
+    categoryView=null;
+    recordView=null;
     sliceId = null;
     fullActivity = false;
     activityQuery = '';
@@ -676,6 +780,7 @@
     renderKeepingLegend(focus);
   }
   function renderKeepingLegend(focus) {
+    if(categoryView){renderInPlace('.category-focus [data-budget-id]');return;}
     // Filtering and saving a budget rebuild Home, including the nested category list.
     const lists = '.dashboard .legend, .dashboard .budget-scroll';
     const offsets = Array.from(root.querySelectorAll(lists), list => list.scrollTop);
@@ -744,6 +849,8 @@
     }
   });
   root.addEventListener('keydown', event => {
+    if(recordView&&event.key==='Escape'){event.preventDefault();closeRecord();return;}
+    if(categoryView&&event.key==='Escape'){event.preventDefault();closeCategory();return;}
     if (event.target.closest('.chart-area') && ['ArrowRight','ArrowLeft'].includes(event.key)) {
       event.preventDefault();
       const direction = event.key === 'ArrowRight' ? 1 : -1;
@@ -763,6 +870,20 @@
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="icon-button" data-close aria-label="Close">${icon('close')}</button></div>
       ${body}</div>`;
+    const report=dialogRoot.querySelector('dialog[open] .insights');
+    if(report){
+      // Keep the report, including its controls, page and scroll, mounted.
+      const child=document.createElement('dialog');
+      child.setAttribute('aria-labelledby','payment-title');
+      child.innerHTML=content.replace('id="dialog-title"','id="payment-title"');
+      dialogRoot.append(child);
+      child.addEventListener('close',()=>{
+        child.remove();
+        if(report.isConnected)report.dispatchEvent(new Event('payment-return'));
+      },{once:true});
+      motion.show(child);
+      pickers.bind(child);setup?.(child);return;
+    }
     motion.present(dialogRoot, content, dialog => { pickers.bind(dialog);setup?.(dialog); },fromDock ? root.querySelector('.dock-add') : null);
   }
   function ask({title,message,detail='',action='Delete'}) {
@@ -779,42 +900,85 @@
     </div>`);
   }
   function errorAt(dialog, message) { dialog.querySelector('.form-error').textContent = message; }
-  function finish(dialog, message) {
+  function finish(dialog, message,undo,afterUndo) {
     motion.dismiss(dialog);
-    render();
-    notify(message);
+    renderInPlace();
+    notify(message,undo,afterUndo);
     reminders.schedule();
   }
   function selectOptions(options, selected) { return options.map(([value, label]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`).join(''); }
 
-  // Save new blobs first. Roll back if committing the record fails.
   async function commitRecord(dialog, files, update) {
     const content=dialog.querySelector('.dialog-content');
-    if(content.inert) return false;
+    if(content.inert||dialog.hasAttribute('data-saving'))return false;
+    const button=content.querySelector('[type="submit"]'),label=button?.textContent;
     content.inert=true;
+    dialog.dataset.saving='';
+    dialog.setAttribute('aria-busy','true');
+    if(button)button.textContent='Saving…';
     try {
       await receipts.commit(files,refs=>store.update(next=>update(next,refs)));
       return true;
-    } catch {
-      content.inert=false;
-      errorAt(dialog,'Save not confirmed. Close this form to check the sync status.');
+    } catch(error) {
+      const message=error.retryable?'Save not confirmed. Your draft is here. Reconnect and try saving again.':
+        error.status===400?'Check the entry and attachments, then try again.':'Save not confirmed. Close this form and check the sync status before trying again.';
+      errorAt(dialog,message);
+      content.querySelector('.form-error').scrollIntoView({block:'nearest'});
       return false;
+    } finally {
+      content.inert=false;
+      delete dialog.dataset.saving;
+      dialog.removeAttribute('aria-busy');
+      if(button)button.textContent=label;
     }
   }
-  function entryForm(entryId, fromHistory = false) {
+
+  // One sheet for new entries, repayments and renewals. Links and posting
+  // rules belong to the caller, so editing a payment never creates a copy.
+  function editor({title,existing,context='',prefix='entry',typeBlock='',amount,date,categoryBlock,note='',hint='',extra='',submit,fromDock=false},bind){
+    const debt=prefix==='payment',name=prefix==='entry'?'description':'note';
+    const review=existing?.automatic&&!existing.confirmed;
+    openDialog(title,`<form id="entry-form" class="form-stack" novalidate>
+      ${typeBlock}${context?`<p class="editor-context">${esc(context)}</p>`:''}
+      <div><label class="field-label" for="${prefix}-amount">Amount</label>
+        <div class="amount-field"><span>${esc(state().currency)}</span>
+        <input id="${prefix}-amount" name="amount" type="number" inputmode="decimal" min="${unit().step}" step="${unit().step}" placeholder="${unit().placeholder}" value="${amountInput(amount)}" required></div>${hint}</div>
+      <div id="entry-category-block"><span class="field-label">Category <span class="optional" hidden>(optional)</span></span>
+        ${debt?`<span class="choice-field linked-category">${icon('layers')}${esc(categoryBlock)}${icon('lock')}</span>`:categoryBlock}</div>
+      <div><label class="field-label" for="${prefix}-date">Date</label><input id="${prefix}-date" name="date" type="date" value="${esc(date)}" required></div>
+      <div><label class="field-label" for="${prefix}-${name}">Notes <span class="optional">(optional)</span></label>
+        <textarea id="${prefix}-${name}" name="${name}" rows="3" maxlength="10000" placeholder="What was it for? Add details here.">${esc(note)}</textarea></div>
+      ${extra}
+      ${review?`<label class="settings-row"><span>Confirm this automatic charge</span><span class="switch"><input type="checkbox" name="confirmed" role="switch"><span></span></span></label>`:''}
+      ${receipts.field(icon)}
+      <div class="form-error" role="alert"></div><div class="form-actions">${existing?`<button type="button" class="btn btn-danger" data-delete-${debt?'payment':'entry'}>Delete</button><span class="spacer"></span>`:''}
+        <button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing?'Save changes':submit}</button></div>
+      </form>`,dialog=>{
+        const form=dialog.querySelector('form');
+        const files=receipts.bind(dialog,existing?.attachments||[],icon,esc);
+        form.addEventListener('submit',event=>{
+          event.preventDefault();
+          const amount=unitsFrom(form.elements.amount.value),date=form.elements.date.value;
+          if(!Number.isSafeInteger(amount)||amount<=0||amount>100000000000||!/^\d{4}-\d{2}-\d{2}$/.test(date)){
+            event.stopImmediatePropagation();
+            errorAt(dialog,!date?'Choose a valid date.':amountError());
+          }
+        });
+        bind(dialog,form,files);
+        if(matchMedia('(pointer:fine)').matches)form.elements.amount.focus({preventScroll:true});
+      },fromDock);
+  }
+  function entryForm(entryId, fromHistory = false, preset='') {
     const existing = entryId ? transaction(entryId) : null;
     let chosenType = existing?.type || 'expense';
-    const choices={expense:'',income:'',[chosenType]:existing?.categoryId||''};
-    const categoriesBlock = `<div id="entry-category-block">
-      <span class="field-label">Category <span class="optional" hidden>(optional)</span></span>
-      ${pickers.categoryField(choices[chosenType])}</div>`;
-
+    const choices={expense:'',income:'',[chosenType]:existing?.categoryId||preset};
     const typeBlock = !existing?.subscriptionId && (state().incomeEnabled || chosenType === 'income') ? `<div class="segmented type-switch"><button type="button" data-type="expense" aria-pressed="${chosenType === 'expense'}" class="${chosenType === 'expense' ? 'active' : ''}">Expense</button><button type="button" data-type="income" aria-pressed="${chosenType === 'income'}" class="${chosenType === 'income' ? 'active' : ''}">Income</button></div>` : '';
-    openDialog(existing?.subscriptionId?'Edit payment':existing?'Edit entry':'Add entry', `<form id="entry-form" class="form-stack" novalidate>${typeBlock}<div><label class="field-label" for="entry-amount">Amount</label><div class="amount-field"><span>${esc(state().currency)}</span><input id="entry-amount" name="amount" type="number" inputmode="decimal" min="${unit().step}" step="${unit().step}" placeholder="${unit().placeholder}" value="${amountInput(existing?.amount)}" required></div></div>${categoriesBlock}<div><label class="field-label" for="entry-date">Date</label><input id="entry-date" name="date" type="date" value="${esc(existing?.date || (['overview','expenses'].includes(page) && chart !== 2 && !today().startsWith(month) ? month + '-01' : today()))}" required></div><div><label class="field-label" for="entry-description">Notes <span class="optional">(optional)</span></label>
-        <textarea id="entry-description" name="description" rows="3" maxlength="10000" placeholder="What was it for? Add details here.">${esc((existing?.subscriptionId?existing.note:existing?.description) || '')}</textarea></div>
-        ${receipts.field(icon)}${existing?.automatic && !existing.confirmed ? '<p class="field-note">Confirm the charge in subscription payment history after checking your statement.</p>' : ''}<div class="form-error" role="alert"></div><div class="form-actions">${existing ? '<button type="button" class="btn btn-danger" data-delete-entry>Delete</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing ? 'Save changes' : 'Save entry'}</button></div></form>`, dialog => {
-      const form = dialog.querySelector('form');
-      const attachments = receipts.bind(dialog,existing?.attachments||[],icon,esc);
+    editor({existing,typeBlock,categoryBlock:pickers.categoryField(choices[chosenType]),fromDock:!existing,
+      title:existing?.subscriptionId?'Edit payment':existing?'Edit entry':'Add entry',submit:'Save entry',
+      amount:existing?.amount,context:existing?.subscriptionId?existing.description+' · Subscription':'',
+      note:(existing?.subscriptionId?existing.note:existing?.description)||'',
+      date:existing?.date||(['overview','expenses'].includes(page)&&chart!==2&&!today().startsWith(month)?month+'-01':today())},
+    (dialog,form,attachments)=>{
       const field=form.elements.categoryId,trigger=form.querySelector('[data-choose-category]');
       function syncCategory(){
         field.value=choices[chosenType];
@@ -836,22 +1000,19 @@
       }));
 
       dialog.querySelector('[data-delete-entry]')?.addEventListener('click', async () => {
-        if (!await ask({title:'Delete entry?',message:`This removes the ${money(existing.amount)} entry from ${formatDate(existing.date)} and its attachments.`})) return;
-        try {
-          form.inert=true;
-          await receipts.commit([],()=>store.update(next=>{
-            next.transactions=next.transactions.filter(item=>item.id!==existing.id);
-          }));
-        } catch {form.inert=false;errorAt(dialog,'Could not delete your entry.');return;}
-        finish(dialog, 'Entry deleted');
+        const undoable=!existing.subscriptionId&&!existing.attachments?.length;
+        if (!await ask({title:'Delete entry?',message:`This removes the ${money(existing.amount)} entry from ${formatDate(existing.date)}${existing.attachments?.length?' and its attachments':''}.`})) return;
+        const position=state().transactions.findIndex(t=>t.id===existing.id);
+        if(!await commitRecord(dialog,[],next=>{
+          next.transactions=next.transactions.filter(item=>item.id!==existing.id);
+        }))return;
+        finish(dialog, 'Entry deleted',undoable?next=>next.transactions.splice(position,0,existing):null);
       });
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const data = new FormData(form);
         const amount = unitsFrom(data.get('amount'));
         const date = String(data.get('date'));
-        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000000) { errorAt(dialog, amountError()); return; }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { errorAt(dialog, 'Choose a valid date.'); return; }
         const chosenCategory=data.get('categoryId');
         if(chosenType==='expense'&&!state().categories.some(c=>c.id===chosenCategory)){
           errorAt(dialog,'Choose a category for this expense.');
@@ -859,41 +1020,39 @@
           trigger.focus();
           return;
         }
+        const id=existing?.id||store.id();
         const values = {amount,date,type:chosenType,categoryId:chosenCategory,description:String(data.get('description')).trim()};
         if(existing?.subscriptionId){
           values.note=values.description;
           values.description=existing.description;
         }
-        try {
-          form.inert=true;
-          await receipts.commit(attachments,refs=>store.update(next=>{
-            values.attachments=refs;
-            const target=existing && next.transactions.find(t=>t.id===existing.id);
-            if(target) {Object.assign(target,values);delete target.sampleBatch;}
-            else next.transactions.push({...(existing||{id:store.id()}),...values});
-          }));
-        } catch {
-          form.inert=false;
-          errorAt(dialog,'Save not confirmed. Close this form to check the sync status.');
-          return;
-        }
-        if(activityCategory!==chosenCategory) activityCategory='';
-        if(!existing && page==='expenses') {
+        if(existing?.automatic&&!existing.confirmed&&data.has('confirmed'))values.confirmed=true;
+        if(!await commitRecord(dialog,attachments,(next,refs)=>{
+          values.attachments=refs;
+          if(existing){
+            const target=next.transactions.find(t=>t.id===id);
+            Object.assign(target,values);
+            delete target.sampleBatch;
+          }else next.transactions.push({id,...values});
+        }))return;
+        if(!existing&&!recordView&&!categoryView&&activityCategory!==chosenCategory)activityCategory='';
+        if(!existing && page==='expenses'&&!categoryView) {
           if(expenseTab==='subscriptions') expenseTab='all';
           activityQuery='';
         }
 
         // A history can span years. Editing one payment there must not change
         // the month used for the next expense.
-        if (!fromHistory) {
+        if (!fromHistory&&!existing&&!categoryView) {
           if (date.slice(0,7) !== month || chosenType !== 'expense' || (sliceId && chosenCategory !== sliceId)) sliceId = null;
           month = date.slice(0,7);
         }
-        if (page === 'expenses' && chosenType === 'income') page = 'overview';
-        finish(dialog, existing ? 'Entry updated' : 'Entry saved');
+        if (!existing&&!categoryView&&page === 'expenses' && chosenType === 'income') {page = 'overview';resetFilters();}
+        const undo=!existing?.subscriptionId&&!existing?.attachments?.length&&!values.attachments.length
+          ? next=>restoreRecord(next.transactions,id,existing) : null;
+        finish(dialog, existing ? 'Entry updated' : 'Entry saved',undo);
       });
-      if (!matchMedia('(pointer: coarse)').matches) dialog.querySelector('#entry-amount').focus({ preventScroll:true });
-    }, !existing);
+    });
   }
   function subscriptionForm(subId) {
     const existing = state().subscriptions.find(item => item.id === subId);
@@ -911,9 +1070,9 @@
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const data = new FormData(form), amount = unitsFrom(data.get('amount'));
+        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000000) { errorAt(dialog, amountError()); return; }
         const name = String(data.get('name')).trim(), nextDue = String(data.get('nextDue'));
         if (!name) { errorAt(dialog, 'Enter a subscription name.'); return; }
-        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000000) { errorAt(dialog, amountError()); return; }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDue)) { errorAt(dialog, 'Choose the next renewal date.'); return; }
         const anchorDay = existing && existing.nextDue === nextDue ? (existing.anchorDay || store.parseDate(nextDue).getDate()) : store.parseDate(nextDue).getDate();
         const values = { name, amount, frequency: data.get('frequency'), nextDue, anchorDay, categoryId: data.get('categoryId'), automatic: data.has('automatic') };
@@ -926,10 +1085,7 @@
           }
           else next.subscriptions.push({id:store.id(),...values,paused:false});
         })) return;
-        if(!existing) planQuery='';
-        if(planCategory!==values.categoryId) planCategory='';
-        paymentFilter='all';
-        subscriptionTab=existing?.paused?'paused':'active';
+        if(!existing){planQuery='';planCategory='';paymentFilter='all';subscriptionTab='active';}
         let autoCount = 0, autoError = false;
         try { autoCount = store.recordAutomatic(); } catch (error) { console.error(error); autoError = true; }
         if(values.frequency==='once' && values.automatic && nextDue<=today() && !existing?.paused && !autoError) subscriptionTab='completed';
@@ -937,94 +1093,65 @@
       });
     }, !existing);
   }
-  async function subscriptionDetail(subId) {
-    const sub = state().subscriptions.find(item => item.id === subId);
-    if (!sub) return;
-    const payments = state().transactions.filter(item => item.subscriptionId === sub.id).sort((a, b) => b.date.localeCompare(a.date));
-    const history=listRows('planHistory',payments,tx=>{
-      const status=tx.automatic && !tx.confirmed?'Review charge':'Paid';
-      return `<button class="entry-row history-row" data-history="${esc(tx.id)}">
-        <span class="entry-copy"><span class="entry-title">${formatDate(tx.date)}${tx.attachments?.length?icon('paperclip'):''}</span>
-        <span class="entry-meta">${status}${tx.note?' · '+esc(tx.note):''}</span></span>
-        <span class="entry-amount cash-out">${money(tx.amount)}</span>${icon('right')}</button>`;
-    });
-    openDialog('Subscription', `<div class="detail-hero"><div class="detail-title">${esc(sub.name)}</div>
-      <div class="detail-amount">${money(sub.amount)}</div>
-      <div class="field-note">${frequencyLabel(sub.frequency)} ${sub.paused?'· Paused':''}</div></div>
-      <div class="detail-row"><span class="muted">${sub.frequency==='once'?'Payment':'Next renewal'}</span>
-        <strong>${sub.nextDue?formatDate(sub.nextDue):'Completed'}</strong></div>
-      <div class="detail-row"><span class="muted">Category</span><strong>${esc(category(sub.categoryId).name)}</strong></div>
-      <div class="detail-row"><span class="muted">Recording</span><strong>${sub.automatic?'Automatic, when app opens':'Manual'}</strong></div>
-      ${sub.automatic?'<p class="field-note">Review automatic entries to confirm the actual charge.</p>':''}
-      ${receipts.summary(sub)}
-      <div class="detail-row"><strong>Payment history</strong><span class="muted">${payments.length.toLocaleString('en-US')}</span></div>
-      <div class="entry-list">${history||'<p class="field-note">No payments recorded yet.</p>'}</div>
-      <div class="form-error" role="alert"></div>
-      <div class="dialog-actions">
-        <button class="btn btn-primary" data-mark-paid ${!sub.nextDue?'hidden':''} ${sub.paused?'disabled':''}>Mark paid</button>
-        <button class="btn action-glyph" data-edit-sub aria-label="Edit subscription" title="Edit subscription" ${!sub.nextDue?'hidden':''}>${icon('edit')}</button>
-        <button class="btn" data-pause-sub ${!sub.nextDue?'hidden':''}>${sub.paused?'Resume':'Pause'}</button>
-        <button class="btn btn-danger" data-delete-sub>Delete</button>
-      </div>`, dialog => {
-      receipts.bind(dialog,sub.attachments,icon,esc);
-      dialog.querySelector('.entry-list').onclick=e=>{
-        const button=e.target.closest('[data-history]');
-        if(button) paymentDetail(sub.id,button.dataset.history);
-      };
-      dialog.querySelector('[data-mark-paid]').addEventListener('click', () => markPaid(sub.id));
-      dialog.querySelector('[data-edit-sub]').addEventListener('click', () => subscriptionForm(sub.id));
-      dialog.querySelector('[data-pause-sub]').addEventListener('click', () => {
-        if (!save(next => { const plan=next.subscriptions.find(item => item.id === sub.id); plan.paused = !sub.paused; delete plan.sampleBatch; })) { notify('Could not save the change'); return; }
-        let count = 0, autoError = false;
-        try { count = store.recordAutomatic(); } catch (error) { console.error(error); autoError = true; }
-        finish(dialog, autoError ? 'Saved, but due renewals could not be recorded' : count ? `Subscription resumed · ${count} due renewal${count === 1 ? '' : 's'} recorded` : sub.paused ? 'Subscription resumed' : 'Subscription paused');
-      });
-      dialog.querySelector('[data-delete-sub]').addEventListener('click', async () => {
-        if (!await ask({title:'Delete subscription?',message:`This removes ${sub.name} and its attachments.`,detail:'Recorded expenses and payment receipts will stay in your account.'})) return;
-        if(!await commitRecord(dialog,[],next=>{next.subscriptions=next.subscriptions.filter(s=>s.id!==sub.id);})) return;
-        finish(dialog, 'Subscription deleted');
-      });
-    });
+  function record(){
+    if(!recordView)return null;
+    return (recordView.kind==='debt'?state().debts:state().subscriptions).find(r=>r.id===recordView.id);
   }
-  function paymentDetail(subId,txId,back) {
-    const sub=state().subscriptions.find(s=>s.id===subId);
-    const tx=transaction(txId);
-    if(!sub || tx?.subscriptionId!==subId) return;
-    const renewal=typeof tx.occurrence==='string' && /\d{4}-\d{2}-\d{2}$/.test(tx.occurrence) ? tx.occurrence.slice(-10) : '';
-    const pending=tx.automatic && !tx.confirmed;
-    openDialog('Payment details',`<div class="detail-hero">
-      <div class="detail-title">${esc(sub.name)}</div><div class="detail-amount cash-out">${money(tx.amount)}</div>
-      <span class="payment-tag ${pending?'review':'paid'}">${pending?'Automatic · Unconfirmed':icon('check')+' Paid'}</span></div>
-      <div class="detail-row"><span class="muted">Payment date</span><strong>${formatDate(tx.date)}</strong></div>
-      ${renewal?`<div class="detail-row"><span class="muted">Scheduled date</span><strong>${formatDate(renewal)}</strong></div>`:''}
-      <div class="detail-row"><span class="muted">Category</span><strong>${esc(category(tx.categoryId).name)}</strong></div>
-      <div class="payment-notes"><strong>Notes</strong><p>${esc(tx.note||'No notes added.')}</p></div>
-      ${receipts.summary(tx)}
-      <div class="dialog-actions">
-        <button class="btn" data-history-back>${icon('left')} Back</button>
-        <button class="btn action-glyph" data-history-edit title="Edit payment" aria-label="Edit payment">${icon('edit')}</button>
-        ${pending?'<button class="btn btn-primary" data-confirm-payment>Confirm paid</button>':''}
-      </div>`,dialog=>{
-      receipts.bind(dialog,tx.attachments,icon,esc);
-      dialog.querySelector('[data-history-back]').onclick=back||(()=>subscriptionDetail(subId));
-      dialog.querySelector('[data-history-edit]').onclick=()=>entryForm(txId, true);
-      const confirmButton=dialog.querySelector('[data-confirm-payment]');
-      if(confirmButton) confirmButton.onclick=()=>{
-        if(!save(next=>{next.transactions.find(t=>t.id===txId).confirmed=true;})) return notify('Could not confirm payment');
-        render();
-        paymentDetail(subId,txId,back);
-      };
-    });
+  function openRecord(kind,id){
+    if(!id)return;
+    const from=nav.find(([key])=>key===page)?.[1]||'Settings';
+    recordView={kind,id,from,restore:listPosition(),parent:categoryView};
+    if(!record()){recordView=null;return;}
+    categoryView=null;
+    reveal('[data-action="record-back"]');
+  }
+  function subscriptionDetail(id){openRecord('subscription',id);}
+  function debtDetail(id){openRecord('debt',id);}
+  function closeRecord(){
+    const {kind,id,restore,parent}=recordView;
+    recordView=null;
+    categoryView=parent;
+    render(`[data-action="${kind}-detail"][data-id="${CSS.escape(id)}"]`);
+    restore();
+    motion.detail(root.querySelector('main'),true);
+  }
+  async function planAction(action){
+    const item=record(),debt=recordView.kind==='debt';
+    if(action==='edit-plan')return debt?debtForm(item.id):subscriptionForm(item.id);
+    if(action==='pay-plan')return debt?paymentForm(item.id):markPaid(item.id);
+    if(action==='pause-plan'){
+      if(!await changePlan(next=>{
+        const plan=next.subscriptions.find(s=>s.id===item.id);
+        plan.paused=!item.paused;
+        delete plan.sampleBatch;
+      }))return;
+      let message=item.paused?'Subscription resumed':'Subscription paused';
+      if(item.paused){
+        try{const n=store.recordAutomatic();if(n)message+=` · ${n} due recorded`;}
+        catch{message+=' · Check due payments';}
+      }
+      renderInPlace();notify(message);reminders.schedule();
+      return;
+    }
+    if(!await ask(debt?{title:'Delete debt?',message:`This removes the debt for ${item.name}, its payment history and all related attachments.`,
+      detail:item.payments.length?'Recorded payments will also be removed. You can’t undo this action.':''}:
+      {title:'Delete subscription?',message:`This removes ${item.name} and its attachments.`,detail:'Recorded expenses and payment receipts will stay in your account.'}))return;
+    const key=debt?'debts':'subscriptions';
+    if(!await changePlan(next=>{next[key]=next[key].filter(r=>r.id!==item.id);}))return;
+    if(recordView?.id===item.id)closeRecord();
+    else renderInPlace();
+    notify(debt?'Debt deleted':'Subscription deleted');reminders.schedule();
+  }
+  async function changePlan(update){
+    try{await receipts.commit([],()=>store.update(update));return true;}
+    catch{notify('Change not confirmed. Please check your connection.');return false;}
   }
   function markPaid(subId) {
     const sub = state().subscriptions.find(item => item.id === subId);
     if (!sub || sub.paused || !sub.nextDue) return;
-    openDialog('Mark as paid', `<form class="form-stack" novalidate><p class="section-description" style="margin:0">Record the ${formatDate(sub.nextDue)} payment for <strong>${esc(sub.name)}</strong>.</p><div><label class="field-label" for="paid-amount">Amount (${esc(state().currency)})</label><input id="paid-amount" name="amount" type="number" min="${unit().step}" step="${unit().step}" value="${amountInput(sub.amount)}" required></div><div><label class="field-label" for="paid-date">Payment date</label><input id="paid-date" name="date" type="date" value="${today()}" required></div><div><label class="field-label" for="paid-note">Notes <span class="optional">(optional)</span></label>
-      <textarea id="paid-note" name="note" rows="3" maxlength="10000" placeholder="Add payment details"></textarea></div>
-      ${sub.frequency==='once'?'':`<div class="settings-row" hidden><div><div class="settings-row-title">Use this amount for future renewals</div><div class="settings-row-note">Otherwise the next renewal stays at ${money(sub.amount)}.</div></div><label class="switch"><input name="updatePrice" type="checkbox" aria-label="Use this amount for future renewals"><span></span></label></div>`}
-      ${receipts.field(icon)}
-      <div class="form-error" role="alert"></div><div class="form-actions"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Record payment</button></div></form>`, dialog => {
-      const files=receipts.bind(dialog,[],icon,esc);
+    const extra=sub.frequency==='once'?'':`<div class="settings-row" hidden><div><div class="settings-row-title">Use this amount for future renewals</div><div class="settings-row-note">Otherwise the next renewal stays at ${money(sub.amount)}.</div></div><label class="switch"><input name="updatePrice" type="checkbox" aria-label="Use this amount for future renewals"><span></span></label></div>`;
+    editor({title:'Mark as paid',prefix:'paid',submit:'Record payment',context:sub.name+' · Due '+formatDate(sub.nextDue),
+      amount:sub.amount,date:today(),categoryBlock:pickers.categoryField(sub.categoryId),extra},(dialog,form,files)=>{
       const price=dialog.querySelector('#paid-amount'),renew=dialog.querySelector('[name=updatePrice]');
       if(renew) price.addEventListener('input',()=>{
         const amount=unitsFrom(price.value), show=amount>0&&amount!==sub.amount;
@@ -1034,21 +1161,25 @@
       dialog.querySelector('form').addEventListener('submit', async event => {
         event.preventDefault();
         const data = new FormData(event.target), amount = unitsFrom(data.get('amount')), date = String(data.get('date'));
-        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000000) { errorAt(dialog, amountError()); return; }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { errorAt(dialog, 'Choose a payment date.'); return; }
-        const occurrence = `${sub.id}:${sub.nextDue}`;
+        const occurrence = `${sub.id}:${sub.nextDue}`,paymentId=store.id();
         if (state().transactions.some(item => item.occurrence === occurrence)) { errorAt(dialog, 'This renewal has already been recorded.'); return; }
         if (!await commitRecord(dialog,files,(next,attachments) => {
           if(next.transactions.some(tx=>tx.occurrence===occurrence)) throw Error('Already recorded');
-          next.transactions.push({ id: store.id(), description: sub.name, categoryId: sub.categoryId, amount, date, type: 'expense', subscriptionId: sub.id, occurrence, automatic: false, note:String(data.get('note')).trim(), attachments });
+          next.transactions.push({ id: paymentId, description: sub.name, categoryId: data.get('categoryId'), amount, date, type: 'expense', subscriptionId: sub.id, occurrence, automatic: false, note:String(data.get('note')).trim(), attachments });
           const current = next.subscriptions.find(item => item.id === sub.id);
           if(renew?.checked) current.amount=amount;
           current.anchorDay = current.anchorDay || store.parseDate(sub.nextDue).getDate();
           current.nextDue = store.nextDate(sub.nextDue, sub.frequency, current.anchorDay);
         })) return;
-        paymentFilter='all';
-        if(sub.frequency==='once') subscriptionTab='completed';
-        finish(dialog, 'Payment recorded');
+        const priorTab=subscriptionTab;
+        if(sub.frequency==='once'&&!recordView) subscriptionTab='completed';
+        const undo=!sub.automatic&&!files.length?next=>{
+          restoreRecord(next.transactions,paymentId);
+          restoreRecord(next.subscriptions,sub.id,sub);
+        }:null;
+        finish(dialog, 'Payment recorded',undo,()=>{
+          if(sub.frequency==='once'&&subscriptionTab==='completed')subscriptionTab=priorTab;
+        });
       });
     });
   }
@@ -1120,42 +1251,22 @@
           store.updateSchedule(debt,changed);
           if(!existing) next.debts.push(debt);
         })) return;
-        debtDirection=values.direction;
-        if(!existing) debtQuery='';
-        debtTab = paid===original?'settled':'open';
+        if(!existing){debtDirection=values.direction;debtQuery='';debtTab='open';}
         finish(dialog, existing ? 'Debt updated' : 'Debt added');
       });
     }, !existing);
-  }
-  async function debtDetail(debtId) {
-    const debt = state().debts.find(item => item.id === debtId);
-    if (!debt) return;
-    const payments = [...repayments(debt)].sort((a, b) => b.date.localeCompare(a.date));
-    openDialog(debt.direction === 'owe' ? 'I owe' : 'Owed to me', `<div class="detail-hero"><div class="detail-title">${esc(debt.name)}</div><div class="detail-amount ${remaining(debt)?(debt.direction==='owe'?'cash-out':'cash-in'):''}">${money(remaining(debt))}</div><div class="field-note">Remaining of ${money(debt.original)}</div></div><div class="detail-row"><span class="muted">Repayment plan</span><strong>${!remaining(debt)?'Settled':debt.installment?frequencyLabel(debt.frequency)+' · '+money(debt.installment):'Flexible'}</strong></div>
-      ${debt.startDate ? `<div class="detail-row"><span class="muted">Debt date</span><strong>${formatDate(debt.startDate)}</strong></div>` : ''}
-      ${debt.nextDue && remaining(debt) ? `<div class="detail-row"><span class="muted">Next due</span><strong>${formatDate(debt.nextDue)} · ${money(store.dueAmount(debt))}</strong></div>` : ''}
-      ${receipts.summary(debt)}<div class="detail-row"><span class="muted">Payments</span><strong>${payments.length} recorded</strong></div><div class="entry-list">${listRows('debtHistory',payments,payment => `<button class="entry-row" data-payment="${esc(payment.id)}"><span class="entry-copy"><span class="entry-title">${esc(payment.note || 'Payment')}</span><span class="entry-meta">${formatDate(payment.date)} · Select to edit${payment.attachments?.length?icon('paperclip'):''}</span></span><span class="entry-amount ${debt.direction==='owe'?'cash-out':'cash-in'}">${money(payment.amount)}</span></button>`) || '<p class="field-note">No payments recorded yet.</p>'}</div><p class="field-note">${debt.direction==='owe'?'Payments count as expenses on the payment date.':'Payments received count as income on the payment date.'}</p><div class="form-error" role="alert"></div><div class="dialog-actions"><button class="btn btn-primary" data-record-payment ${remaining(debt) === 0 ? 'disabled' : ''}>Record payment</button><button class="btn action-glyph" data-edit-debt title="Edit debt" aria-label="Edit debt">${icon('edit')}</button><button class="btn btn-danger" data-delete-debt>Delete</button></div>`, dialog => {
-      receipts.bind(dialog,debt.attachments,icon,esc);
-      dialog.querySelector('[data-record-payment]').addEventListener('click', () => paymentForm(debt.id));
-      dialog.querySelector('[data-edit-debt]').addEventListener('click', () => debtForm(debt.id));
-      dialog.querySelector('.entry-list').onclick=e=>{
-        const button=e.target.closest('[data-payment]');
-        if(button) paymentForm(debt.id,button.dataset.payment);
-      };
-      dialog.querySelector('[data-delete-debt]').addEventListener('click', async () => {
-        if (!await ask({title:'Delete debt?',message:`This removes the debt for ${debt.name}, its payment history and all related attachments.`,detail:payments.length?`Recorded payments will also be removed from ${debt.direction==='owe'?'spending':'income'}. You can’t undo this action.`:'You can’t undo this action.'})) return;
-        if(!await commitRecord(dialog,[],next=>{next.debts=next.debts.filter(d=>d.id!==debt.id);})) return;
-        finish(dialog, 'Debt deleted');
-      });
-    });
   }
   function paymentForm(debtId, paymentId) {
     const debt = state().debts.find(item => item.id === debtId);
     const existing = debt && paymentId ? repayments(debt).find(item => item.id === paymentId) : null;
     if (!debt || (paymentId && !existing)) return;
     const max = remaining(debt) + (existing?.amount || 0);
-    openDialog(existing ? 'Edit payment' : 'Record payment', `<form class="form-stack" novalidate><p class="section-description" style="margin:0">${esc(debt.name)} · ${debt.direction === 'owe' ? 'I owe' : 'Owed to me'}</p><div><label class="field-label" for="payment-amount">Amount (${esc(state().currency)})</label><input id="payment-amount" name="amount" type="number" inputmode="decimal" min="${unit().step}" step="${unit().step}" value="${amountInput(existing?.amount || store.dueAmount(debt))}" placeholder="${unit().placeholder}" required><p class="field-note" id="remaining-preview">Remaining after payment: ${money(max)}</p></div><div><label class="field-label" for="payment-date">Date</label><input id="payment-date" name="date" type="date" value="${esc(existing?.date || (debt.startDate>today()?debt.startDate:today()))}" required></div><div><label class="field-label" for="payment-note">Note <span class="optional">(optional)</span></label><textarea id="payment-note" name="note" rows="3" maxlength="10000">${esc(existing?.note || '')}</textarea></div>${receipts.field(icon)}<div class="form-error" role="alert"></div><div class="form-actions">${existing ? '<button type="button" class="btn btn-danger" data-delete-payment>Delete</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing ? 'Save changes' : 'Record payment'}</button></div></form>`, dialog => {
-      const files=receipts.bind(dialog,existing?.attachments,icon,esc);
+    const restoreDebt=next=>restoreRecord(next.debts,debt.id,debt);
+    const restoreTab=()=>{if(!recordView&&debtDirection===debt.direction)debtTab=remaining(debt)>0?'open':'settled';};
+    editor({title:existing?'Edit payment':'Record payment',existing,prefix:'payment',submit:'Record payment',
+      context:debt.name+' · '+(debt.direction==='owe'?'I owe':'Owed to me'),amount:existing?.amount||store.dueAmount(debt),
+      categoryBlock:debt.direction==='owe'?'Debt payments':'Debt received',date:existing?.date||(debt.startDate>today()?debt.startDate:today()),
+      note:existing?.note,hint:'<p class="field-note" id="remaining-preview" aria-live="polite"></p>'},(dialog,form,files)=>{
       const amountField = dialog.querySelector('#payment-amount');
       const preview = () => { const entered = unitsFrom(amountField.value) || 0; dialog.querySelector('#remaining-preview').textContent = `Remaining after payment: ${state().currency} ${number(Math.max(0, max - entered))}`; };
       amountField.addEventListener('input', preview);
@@ -1163,16 +1274,13 @@
       dialog.querySelector('[data-delete-payment]')?.addEventListener('click', async () => {
         if (!await ask({title:'Delete payment?',message:`Removing this payment will increase the remaining balance for ${debt.name} by ${money(existing.amount)}.`})) return;
         if (!await commitRecord(dialog,[],next => { const item = next.debts.find(value => value.id === debt.id); delete item.sampleBatch; store.updateSchedule(item); item.payments = item.payments.filter(payment => payment.id !== existing.id); store.updateSchedule(item); })) return;
-        debtDirection=debt.direction;
-        debtTab="open";
-        finish(dialog, 'Payment deleted');
+        if(!recordView&&page==='debts')debtTab='open';
+        finish(dialog, 'Payment deleted',existing.attachments?.length?null:restoreDebt,restoreTab);
       });
       dialog.querySelector('form').addEventListener('submit', async event => {
         event.preventDefault();
         const data = new FormData(event.target), amount = unitsFrom(data.get('amount')), date = String(data.get('date'));
-        if (!Number.isSafeInteger(amount) || amount <= 0) { errorAt(dialog, amountError()); return; }
         if (amount > max) { errorAt(dialog, 'The payment cannot be more than the remaining debt.'); return; }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { errorAt(dialog, 'Choose a payment date.'); return; }
         if (debt.startDate && date<debt.startDate) { errorAt(dialog,'The payment date cannot be before the debt date.'); return; }
         const values = { amount, date, note: String(data.get('note')).trim() };
         if (!await commitRecord(dialog,files,(next,attachments) => { values.attachments=attachments; const item = next.debts.find(value => value.id === debt.id); store.updateSchedule(item); const target=existing && item.payments.find(payment=>payment.id===existing.id);
@@ -1182,10 +1290,9 @@
             item.payments.push({id:existing?.id||store.id(),...values});
           }
           store.updateSchedule(item); })) return;
-        debtDirection=debt.direction;
-        debtTab=amount===max?'settled':'open';
-        if(!existing || existing.date!==date) month=date.slice(0,7);
-        finish(dialog,amount===max?'Debt settled':existing?'Payment updated':'Payment recorded');
+        if(!recordView&&page==='debts')debtTab=amount===max?'settled':'open';
+        const undo=!existing?.attachments?.length&&!values.attachments.length?restoreDebt:null;
+        finish(dialog,amount===max&&remaining(debt)>0?'Debt cleared · Balance paid in full':existing?'Payment updated':'Payment recorded',undo,restoreTab);
       });
     });
   }
@@ -1442,11 +1549,86 @@
   root.addEventListener('focusout',e=>{
     if(e.target.closest('.quick-menu,.dock-add') && e.relatedTarget && !e.relatedTarget.closest('.quick-menu,.dock-add')) toggleAdd(false);
   });
+  // Only intercept a stationary touch. A normal scroll or second finger
+  // cancels the gesture. Keyboard users can invoke the same sheet with Shift+F10.
+  const quickRow='main .entry-row[data-action],main .group-heading';
+  function quickActions(row){
+    if(!row?.isConnected||document.querySelector('dialog[open]'))return;
+    const {action,id,paymentId}=row.dataset;
+    const tx=action==='edit-entry'?transaction(id):null;
+    const debt=action==='edit-payment'?state().debts.find(r=>r.id===id):null;
+    const sub=tx?.subscriptionId&&state().subscriptions.find(r=>r.id===tx.subscriptionId);
+    const opts=[];
+    const add=(name,symbol,run)=>opts.push({name,symbol,run});
+    const show=()=>row.click();
+    if(tx||debt){
+      add(tx&&!tx.subscriptionId?'Edit entry':'Edit payment','edit',show);
+      const item=tx||debt.payments.find(p=>p.id===paymentId);
+      if(item?.attachments?.length)add('View attachments','paperclip',()=>receipts.preview(item.attachments,0,icon));
+      if(!recordView&&debt)add('View debt','layers',()=>debtDetail(id));
+      if(!recordView&&sub)add('View subscription','calendar',()=>subscriptionDetail(sub.id));
+      if(!categoryView&&!recordView&&tx?.type==='expense'&&tx.categoryId&&tx.date.startsWith(month))
+        add('View category','groups',()=>openCategory(tx.categoryId));
+      if(tx&&!tx.subscriptionId)add('Delete entry','delete',()=>{entryForm(id);dialogRoot.querySelector('[data-delete-entry]')?.click();});
+    }else if(action==='subscription-detail'){
+      const sub=state().subscriptions.find(r=>r.id===id);
+      add('View subscription','calendar',show);
+      if(sub?.nextDue&&!sub.paused)add('Mark paid','check',()=>markPaid(id));
+      if(sub?.nextDue)add('Edit subscription','edit',()=>subscriptionForm(id));
+    }else if(action==='debt-detail'){
+      add('View debt','layers',show);
+      if(remaining(state().debts.find(d=>d.id===id)))add('Record payment','plus',()=>paymentForm(id));
+      add('Edit debt','edit',()=>debtForm(id));
+    }else if(action==='category-detail'){
+      add('View category','groups',show);
+      if(id!==store.paymentCategory.id)add('Add entry','plus',()=>entryForm(null,false,id));
+    }else return;
+    openDialog('Quick actions',`<div class="choice-list quick-actions">${opts.map(({name,symbol},i)=>`<button type="button" data-quick="${i}" class="${symbol==='delete'?'cash-out':''}"><span class="entry-icon">${icon(symbol)}</span>${name}</button>`).join('')}</div>`,dialog=>{
+      dialog.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>motion.dismiss(dialog,opts[b.dataset.quick].run));
+    });
+  }
+  let hold,suppressRelease=false;
+  function cancelHold(){clearTimeout(hold?.timer);hold=null;}
+  // The original touch can end over the newly opened sheet or its backdrop.
+  // Swallow just its synthesized click, before either can act on it.
+  document.addEventListener('pointerdown',()=>{
+    cancelHold();suppressRelease=false;
+  },{capture:true,passive:true});
+  document.addEventListener('click',e=>{
+    if(!suppressRelease||!e.detail)return;
+    suppressRelease=false;
+    e.preventDefault();e.stopImmediatePropagation();
+  },true);
+  root.addEventListener('pointerdown',e=>{
+    if(e.pointerType!=='touch'||!e.isPrimary)return;
+    const row=e.target.closest(quickRow);
+    if(!row)return;
+    hold={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{
+      hold=null;suppressRelease=true;quickActions(row);
+    },485)};
+  },{passive:true});
+  root.addEventListener('pointermove',e=>{
+    if(hold&&Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>9)cancelHold();
+  },{passive:true});
+  for(const event of ['pointercancel','pointerup'])document.addEventListener(event,cancelHold,{passive:true});
+  root.addEventListener('contextmenu',e=>{
+    if(e.target.closest(quickRow)&&(hold||suppressRelease||e.pointerType==='touch'))e.preventDefault();
+  });
+  root.addEventListener('keydown',e=>{
+    const row=e.target.closest(quickRow);
+    if(row&&(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))){e.preventDefault();quickActions(row);}
+  });
   root.addEventListener('click', event => {
     if (ignoreClick && event.detail) { ignoreClick = false; return; }
     if(!event.target.closest('[data-action="add-new"]')) toggleAdd(false,!!event.target.closest('.quick-menu'));
-    const search=event.target.closest('[data-search-toggle]');
+    const search=event.target.closest('[data-search-toggle],[data-close-search]');
     if(search) {
+      const field=search.closest('.ledger-panel')?.querySelector('.expense-search');
+      if (field) {
+        if (field.hidden) expandSearch(field,true);
+        else closeSearch(field);
+        return;
+      }
       const box=search.parentElement;
       expandSearch(box,!box.classList.contains('is-open') || !!box.querySelector('input').value);
       return;
@@ -1474,7 +1656,15 @@
       const direction = action === 'next-month' ? 1 : -1;
       changeMonth(store.addMonths(month + '-01', direction).slice(0,7),focus);
     }
-    else if (action === 'expand-report') window.CentletInsights({state,month,chart,sliceId,budgets,budgetView:showingBudget(),icon,esc,number,money,formatDate,openDialog,pickers,paymentDetail,entryForm});
+    else if(action==='record-back')closeRecord();
+    else if(recordView&&['edit-plan','pay-plan','pause-plan','delete-plan'].includes(action))planAction(action);
+    else if(action==='category-detail')openCategory(button.dataset.id);
+    else if(action==='category-back')closeCategory();
+    else if(action==='category-add')entryForm(null,false,categoryView.id);
+    else if(action==='compare-month')monthly.compare(month);
+    else if(action==='monthly-pdf')monthly.preview(month);
+    else if(action==='budget-summary')monthly.preview(month,3);
+    else if (action === 'expand-report') window.CentletInsights({state,month,chart,sliceId,budgets,monthly,budgetView:showingBudget(),icon,esc,number,money,formatDate,openDialog,pickers,entryForm});
     else if (action === 'account-menu') accountMenu(button);
     else if (action === 'theme') {
       const dark = document.documentElement.dataset.theme === 'dark';
@@ -1510,24 +1700,36 @@
     else if(action==='toggle-settings') toggleSettings(button);
     else if(action==='browse-logs') window.CentletCloud.showLogs(openDialog,icon);
     else if(action==='add-new') toggleAdd(root.querySelector('#add-menu').hidden,!event.detail);
-    else if(action==='expense-tab') {expenseTab=button.dataset.tab;render();}
-    else if(action==='debt-direction') {debtDirection=button.dataset.tab;render();}
-    else if(action==='debt-tab') {debtTab=button.dataset.tab;render();}
+    else if(action==='expense-tab' || action==='expense-view') {
+      if (button.classList.contains('active')) return;
+      motion.selectTab(button.parentElement,button.dataset.tab);
+      if (action==='expense-tab') {
+        expenseTab=button.dataset.tab;
+        alignExpenseTabs();
+      } else {
+        expensesGrouped=button.dataset.tab==='category';
+      }
+      motion.animateList(refreshActivity());
+      rememberView();
+    }
+    else if(action==='debt-direction') {debtDirection=button.dataset.tab;render();startResults();}
+    else if(action==='debt-tab') {debtTab=button.dataset.tab;render();startResults();}
     else if(action==='filter-category') {
       const plans=page==='subscriptions';
       pickers.categoryPicker(button,plans?planCategory:activityCategory,value=>{
         if(plans) planCategory=value;
         else activityCategory=value;
         render('.filter-field');
+        startResults();
       },{filter:true,cats:plans?state().categories:store.spendingCategories(state(),page==='overview' && activityType!=='expense')});
     }
-    else if (action === 'add-entry') entryForm();
+    else if (action === 'add-entry') entryForm(null,false,categoryView&&categoryView.id!==store.paymentCategory.id?categoryView.id:'');
     else if (action === 'edit-entry') entryForm(button.dataset.id);
     else if (action === 'edit-payment') paymentForm(button.dataset.id,button.dataset.paymentId);
     else if (action === 'add-subscription') subscriptionForm();
     else if (action === 'subscription-detail') subscriptionDetail(button.dataset.id);
-    else if (action === 'subscription-tab') { subscriptionTab = button.dataset.tab; paymentFilter='all'; render(); }
-    else if (action === 'payment-filter') { paymentFilter=button.dataset.tab;render(); }
+    else if (action === 'subscription-tab') { subscriptionTab = button.dataset.tab; paymentFilter='all'; render();startResults(); }
+    else if (action === 'payment-filter') { paymentFilter=button.dataset.tab;render();startResults(); }
     else if (action === 'add-debt') debtForm();
     else if (action === 'debt-detail') debtDetail(button.dataset.id);
     else if (action === 'rename-category') categoryForm(button.dataset.id);
@@ -1546,17 +1748,12 @@
       const panel=root.querySelector('main .records');
       const template=document.createElement('template');
       template.innerHTML=isPlan?subscriptions():debts();
-      for(const selector of ['.rollup','.entry-list','.toolbar-pages']) panel.querySelector(selector).replaceWith(template.content.querySelector(selector));
+      for(const selector of ['.rollup','.entry-list']) panel.querySelector(selector).replaceWith(template.content.querySelector(selector));
+      startResults();
     }
     if (event.target.id === 'activity-search') {
       activityQuery = event.target.value;
-      const panel = root.querySelector('.activity-panel');
-      const template = document.createElement('template');
-      template.innerHTML = activityPanel();
-      panel.querySelector('.entry-list').replaceWith(template.content.querySelector('.entry-list'));
-      if (page === 'expenses') {
-        for (const selector of ['.unit','.toolbar-pages']) panel.querySelector(selector).replaceWith(template.content.querySelector(selector));
-      }
+      refreshActivity();
     }
   });
   root.addEventListener('change', event => {

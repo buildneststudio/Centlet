@@ -57,11 +57,14 @@
     outgoing.className = 'outgoing';
     outgoing.setAttribute('aria-hidden','true');
     oldMain.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
-    Object.assign(outgoing.style, {left:rect.left+'px', top:rect.top+'px', width:rect.width+'px'});
+    Object.assign(outgoing.style, {left:rect.left+'px', top:Math.max(0,rect.top)+'px', width:rect.width+'px'});
     outgoing.style.setProperty('--inset',inset);
     if(list) list.style.minHeight=listHeight+'px';
     outgoing.append(oldMain);
+    // Keep a viewport-sized slice even when leaving the end of a long page.
+    if(rect.top<0)outgoing.style.paddingBottom='calc(var(--dock-h) + var(--dock-b) + var(--inset))';
     document.body.append(outgoing);
+    if(rect.top<0)outgoing.scrollTop=-rect.top;
     const distance = phone.matches ? 18 : 12;
     const fade = animate(outgoing, 'page-out', [
       {opacity:1,transform:'translateX(0)'}, {opacity:0,transform:`translateX(${-direction*distance/2}px)`}
@@ -137,7 +140,34 @@
     }
   }
 
-  function update(root, html, page, order, monthDirection) {
+  function selectTab(group,current) {
+    group.querySelectorAll('button').forEach(button=>{
+      const selected=button.dataset.tab===current;
+      button.classList.toggle('active',selected);
+      button.setAttribute('aria-pressed',String(selected));
+    });
+  }
+  function animateList(list) {
+    animate(list, 'table-in', [{opacity:.25,transform:'translateY(5px)'},{opacity:1,transform:'none'}],200);
+  }
+
+  function detail(main,back=false) {
+    animate(main,'navigate',[{transform:`translateX(${back?-16:21}px)`,opacity:.25},{transform:'none',opacity:1}],255,settle);
+  }
+  function changes(before,main){
+    if(reduced.matches)return;
+    const collect=(el,selector,key)=>new Map([...el.querySelectorAll(selector)].map(node=>[node.dataset[key],node]));
+    const figures=collect(before,'[data-figure]','figure');
+    for(const [key,node] of collect(main,'[data-figure]','figure')){
+      const old=figures.get(key);
+      if(old&&old.textContent!==node.textContent)animate(node,'amount',[{opacity:.36,transform:'translateY(4px)'},{opacity:1,transform:'none'}],280);
+    }
+    const paths=collect(before,'[data-segment]','segment');
+    for(const [key,node] of collect(main,'[data-segment]','segment')){
+      if(paths.get(key)?.getAttribute('d')!==node.getAttribute('d'))animate(node,'segment',[{opacity:.22},{}],340);
+    }
+  }
+  function update(root, html, page, order, monthDirection, preserving=false) {
     monthLayer?.remove();
     const changed = lastPage !== page;
     const rank = id => id === 'settings' ? order.length : order.indexOf(id);
@@ -174,20 +204,14 @@
       for(const after of groups) {
         const prev=oldMain.querySelector('[data-group="'+after.dataset.group+'"]');
         if(!prev) continue;
-        const current=after.querySelector('.active').dataset.tab;
-        prev.querySelectorAll('button').forEach(b=>{
-          b.classList.toggle('active', b.dataset.tab===current);
-          b.setAttribute('aria-pressed',String(b.dataset.tab===current));
-        });
+        selectTab(prev,after.querySelector('.active').dataset.tab);
         after.replaceWith(prev);
       }
       // Start animations on the live document, after leaving the template's inert timeline.
       oldMain.replaceWith(main);
       if(focused?.isConnected) focused.focus({preventScroll:true});
-      if(groups.length) {
-        main.querySelectorAll('.entry-list').forEach(list=>
-          animate(list, 'table-in', [{opacity:.25,transform:'translateY(5px)'},{opacity:1,transform:'none'}],200));
-      }
+      if(preserving)changes(oldMain,main);
+      else if(groups.length)main.querySelectorAll('.entry-list').forEach(animateList);
       return;
     }
     const nav = root.querySelector('.bottom-nav');
@@ -279,7 +303,7 @@
   function addDrag(dialog) {
     let drag;
     dialog.addEventListener('pointerdown', event => {
-      if (!phone.matches || !event.isPrimary || event.button !== 0 || event.target.closest('button') ||
+      if (!phone.matches || !event.isPrimary || event.button !== 0 || event.target.closest('button,a,input,select,textarea,label,[role="button"]') ||
           !event.target.closest('.sheet-handle,.dialog-head')) return;
       drag = {id:event.pointerId, start:event.clientY, time:event.timeStamp};
       dialog.setPointerCapture(event.pointerId);
@@ -397,5 +421,5 @@
       show(dialog);
     });
   }
-  window.CentletMotion = {update, present, show, dismiss, decision};
+  window.CentletMotion = {update, detail, selectTab, animateList, present, show, dismiss, decision};
 })();
