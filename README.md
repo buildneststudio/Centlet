@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/buildneststudio/Centlet/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/buildneststudio/Centlet/release.yml?branch=main&amp;label=build&amp;logo=githubactions&amp;logoColor=white" alt="Build status on main"></a>
   <a href="https://github.com/buildneststudio/Centlet/releases/latest"><img src="https://img.shields.io/github/v/release/buildneststudio/Centlet?label=release&amp;color=1063c8" alt="Latest release"></a>
-  <a href="https://github.com/buildneststudio/Centlet/pkgs/container/centlet"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fghcr-badge.elias.eu.org%2Fapi%2Fbuildneststudio%2FCentlet%2Fcentlet&amp;query=%24.downloadCount&amp;label=image%20downloads&amp;color=0969c3&amp;logo=docker&amp;logoColor=white" alt="Container image downloads on GHCR"></a>
+  <a href="https://github.com/buildneststudio/Centlet/pkgs/container/centlet"><img src="https://raw.githubusercontent.com/buildneststudio/Centlet/refs/heads/badges/image-downloads.svg" alt="Container image downloads on GHCR" title="Total image downloads on GitHub, refreshed daily"></a>
   <a href="https://github.com/buildneststudio/Centlet/releases"><img src="https://img.shields.io/github/downloads/buildneststudio/Centlet/total?label=release%20downloads&amp;color=7151c7&amp;logo=github&amp;logoColor=white" alt="Release file downloads"></a>
   <a href="https://github.com/buildneststudio/Centlet/stargazers"><img src="https://img.shields.io/github/stars/buildneststudio/Centlet?style=flat&amp;label=%E2%98%85%20stars&amp;color=986800" alt="GitHub stars"></a>
   <br>
@@ -90,7 +90,7 @@
 - **Mobile** · [Install Centlet on iOS or Android](docs/using-centlet.md#add-centlet-to-your-phone). Choose light, dark or system mode.
 - **Account security** · Set up an authenticator, save recovery codes, end other sessions or [lock this device with a PIN](docs/self-hosting.md#accounts-and-app-lock).
 - **Backup and restore** · Save copies hourly, daily or weekly. [Restore your account](docs/self-hosting.md#backups-and-updates) from a saved copy or an uploaded ZIP.
-- **Self-hosting** · Run Centlet with PostgreSQL in Docker Compose. Configure [email and Telegram](docs/self-hosting.md#mail-and-reminders), choose a [storage folder](docs/self-hosting.md#storage-folder) and [download your own logs](docs/diagnostics.md).
+- **Self-hosting** · Use the included PostgreSQL or [connect your own server](docs/self-hosting.md#external-postgresql). Keep receipts in a [host folder](docs/self-hosting.md#storage-folder), configure [email and Telegram](docs/self-hosting.md#mail-and-reminders) and [download your logs](docs/diagnostics.md).
 
 </details>
 
@@ -125,6 +125,8 @@ Keep test mode local. Anyone with Docker access can read the test inbox.
 </details>
 
 ## Server setup
+
+PostgreSQL is included by default. To [use your own PostgreSQL server](docs/self-hosting.md#external-postgresql), fill in the five database fields in `.env` before the first start. Switching servers requires a separate data migration.
 
 For real accounts, [configure email](docs/self-hosting.md#email) in `.env` **before the first sign-up**. Each user gets a private account with optional two-factor authentication.
 

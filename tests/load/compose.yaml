@@ -2,11 +2,21 @@
 name: centlet-capacity
 services:
   db:
+    scale: 1
     volumes: !override
       - testadmin:/admin:ro
       - testdb:/var/lib/postgresql/data
   web:
     environment:
+      CENTLET_BUNDLED_DB: "1"
+      CENTLET_DB_HOST: ""
+      CENTLET_DB_PORT: ""
+      CENTLET_DB_NAME: ""
+      CENTLET_DB_USER: ""
+      CENTLET_DB_PASSWORD: ""
+      CENTLET_DB_OWNER: ""
+      CENTLET_DB_OWNER_PASSWORD: ""
+      CENTLET_DB_SSL: ""
       CENTLET_ALLOW_SIGNUPS: "true"
       SMTP_HOST: ""
       SMTP_PORT: "465"

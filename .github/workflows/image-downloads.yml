@@ -1,0 +1,31 @@
+name: Refresh image downloads
+on:
+  schedule:
+    - cron: '27 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: github.repository == 'buildneststudio/Centlet' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read the public package count
+        run: node scripts/image-downloads.cjs > "$RUNNER_TEMP/image-downloads.svg"
+      - name: Update only the badge branch when the count changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/image-downloads.svg"
+          endpoint="repos/$GITHUB_REPOSITORY/contents/image-downloads.svg"
+          sha=$(gh api "$endpoint?ref=badges" --jq .sha)
+          if [[ "$(git hash-object "$file")" == "$sha" ]]; then exit 0; fi
+          gh api --method PUT "$endpoint" --silent -f branch=badges -f sha="$sha" \
+            -f message="Refresh container image downloads" -f content="$(base64 -w0 "$file")"

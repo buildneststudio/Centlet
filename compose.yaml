@@ -8,6 +8,15 @@ services:
     ports: ["127.0.0.1:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}"]
     environment:
       CENTLET_ALLOW_SIGNUPS: "${CENTLET_ALLOW_SIGNUPS-true}"
+      CENTLET_BUNDLED_DB: "${CENTLET_BUNDLED_DB:-1}"
+      CENTLET_DB_HOST: "${CENTLET_DB_HOST:-}"
+      CENTLET_DB_PORT: "${CENTLET_DB_PORT:-}"
+      CENTLET_DB_NAME: "${CENTLET_DB_NAME:-}"
+      CENTLET_DB_USER: "${CENTLET_DB_USER:-}"
+      CENTLET_DB_PASSWORD: "${CENTLET_DB_PASSWORD:-}"
+      CENTLET_DB_OWNER: "${CENTLET_DB_OWNER:-}"
+      CENTLET_DB_OWNER_PASSWORD: "${CENTLET_DB_OWNER_PASSWORD:-}"
+      CENTLET_DB_SSL: "${CENTLET_DB_SSL:-}"
       SMTP_HOST: "${SMTP_HOST:-}"
       SMTP_PORT: "${SMTP_PORT:-465}"
       SMTP_USER: "${SMTP_USER:-}"
@@ -38,6 +47,7 @@ services:
     tmpfs: ["/tmp:noexec,nosuid,size=16m"]
   db:
     image: postgres:17-alpine
+    scale: ${CENTLET_BUNDLED_DB:-1}
     restart: unless-stopped
     environment:
       POSTGRES_DB: centlet

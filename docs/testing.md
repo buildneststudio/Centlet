@@ -10,10 +10,17 @@ With Node.js 24 installed, run `node --test tests/unit/*.test.cjs` in the projec
 
 ## Accounts and browser
 
+To check the PostgreSQL switch first, run `node --test tests/integration/postgres-config.cjs` on a host with Docker Compose. This renders fresh, legacy, external and isolated test configurations without starting containers or loading your real `.env`.
+
 Use a new PowerShell window for the following commands. The separate project name, key directory and port keep the test data away from the default installation.
 
 ```powershell
 $env:CENTLET_PORT = '4195'
+$env:COMPOSE_ENV_FILES = '.env.example'
+$env:CENTLET_BUNDLED_DB = '1'
+$env:CENTLET_DB_HOST = $env:CENTLET_DB_PORT = $env:CENTLET_DB_NAME = ''
+$env:CENTLET_DB_USER = $env:CENTLET_DB_PASSWORD = $env:CENTLET_DB_SSL = ''
+$env:CENTLET_DB_OWNER = $env:CENTLET_DB_OWNER_PASSWORD = ''
 $env:CENTLET_ALLOW_SIGNUPS = 'true'
 $env:CENTLET_PUBLIC_ORIGIN = 'http://localhost:4195'
 $env:CENTLET_TUNNEL_ORIGIN = ''

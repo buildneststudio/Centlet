@@ -33,6 +33,17 @@ test('a partial restore cannot silently replace a missing master key',t=>{
   assert.equal(fs.existsSync(master),false);
 });
 
+test('external mode needs the original encryption key but no bundled database credentials',t=>{
+  const root=fixture(t);
+  for(const pathName of ['admin/password','app/database'])fs.unlinkSync(path.join(root,pathName));
+  initialize(root,true);
+  assert.equal(fs.readFileSync(path.join(root,'app/master'),'utf8'),'a'.repeat(64));
+  assert.equal(fs.existsSync(path.join(root,'admin/password')),false);
+  assert.throws(()=>initialize(root));
+  fs.unlinkSync(path.join(root,'app/master'));
+  assert.throws(()=>initialize(root,true));
+});
+
 test('setup rejects corrupt keys and unknown mail modes',t=>{
   const root=fixture(t);
   fs.writeFileSync(path.join(root,'app/database'),'broken');

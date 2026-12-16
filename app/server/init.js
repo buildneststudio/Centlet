@@ -5,9 +5,10 @@ const {randomBytes}=require('node:crypto');
 const {join}=require('node:path');
 const root='/provision/data';
 
-function initialize(dir){
-  const files=['admin/password','app/master','app/database','app/mail.json'];
-  for(const subdir of ['app','admin']){
+function initialize(dir,external=false){
+  const files=['app/master','app/mail.json'];
+  if(!external)files.push('admin/password','app/database');
+  for(const subdir of external?['app']:['app','admin']){
     const path=join(dir,subdir);
     fs.mkdirSync(path,{recursive:true});
     if(!fs.lstatSync(path).isDirectory())throw Error('Unexpected key directory');
@@ -23,9 +24,11 @@ function initialize(dir){
       fs.renameSync(tmp,path);
     };
     create('app/master',randomBytes(32).toString('hex'),1000);
-    create('app/database',randomBytes(32).toString('hex'),1000);
     create('app/mail.json',JSON.stringify({mode:'test',host:'',port:465,user:'',password:'',from:''},null,2),1000);
-    create('admin/password',randomBytes(32).toString('hex'),0);
+    if(!external){
+      create('app/database',randomBytes(32).toString('hex'),1000);
+      create('admin/password',randomBytes(32).toString('hex'),0);
+    }
   }
   for(const name of files){
     const path=join(dir,name);
@@ -39,12 +42,20 @@ function initialize(dir){
 
 if(require.main===module){
   try{
-    initialize(root);
-    if(process.argv[2]!=='--keys-only')require('./migrate').migrate(root).catch(err=>{
+    const external=!!process.env.CENTLET_DB_HOST;
+    if(!external)initialize(root);
+    // Check the selected external database before creating any key material.
+    if(process.argv[2]!=='--keys-only')require('./migrate').migrate(root,()=>initialize(root,true)).catch(err=>{
       process.send?.({migrationCode:err.code});
-      const reason=err.code==='RESTORE_ORIGINAL_MASTER_KEY'||err.code==='28P01'
-        ? 'Restore the original private folder for this database.'
-        : 'Check the PostgreSQL service and database logs.';
+      const reason={
+        RESTORE_ORIGINAL_MASTER_KEY:'Restore the original private folder for this database.',
+        UNSAFE_DATABASE:'Choose an empty dedicated database or restore a Centlet backup.',
+        UNSAFE_ROLE:'Use a dedicated database owner without administrative rights or role memberships.',
+        LEGACY_FILES:'Upgrade the bundled installation before exporting it to external PostgreSQL.',
+        '28P01':external?'Check the external PostgreSQL login and password.':'Restore the original private folder for this database.',
+        '3D000':'Create the selected database before starting Centlet.',
+        '42501':'Check database ownership and PostgreSQL permissions.'
+      }[err.code]||'Check PostgreSQL connectivity, TLS, private files and database logs.';
       console.error('Database setup failed.',reason);
       process.exitCode=1;
     });

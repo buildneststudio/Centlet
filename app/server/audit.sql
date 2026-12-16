@@ -1,5 +1,5 @@
--- The runtime role has no access to the history table, including INSERT.
--- Only changes to the source tables can create rows through these triggers.
+-- Schema setup grants no table privileges to the app. In single-login mode,
+-- migrate.js allows only trigger inserts through a forced row policy.
 ALTER TABLE public.records ADD COLUMN IF NOT EXISTS audit_state text;
 CREATE TABLE IF NOT EXISTS public.financial_audit(
   sequence_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -47,6 +47,7 @@ BEGIN
   RETURN NULL;
 END $audit$;
 REVOKE ALL ON FUNCTION public.audit_change() FROM PUBLIC,centlet_app;
+GRANT EXECUTE ON FUNCTION public.audit_change() TO CURRENT_USER;
 DROP TRIGGER IF EXISTS ledger_history ON public.records;
 CREATE TRIGGER ledger_history AFTER INSERT OR UPDATE OR DELETE ON public.records
 FOR EACH ROW EXECUTE FUNCTION public.audit_change();

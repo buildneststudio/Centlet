@@ -37,6 +37,80 @@ If the account already has records, export a copy first and choose how to handle
 
 The change covers income, expenses, recurring amounts, loans, payment history and installment amounts. Centlet rounds to the closest destination unit, rounding halves up. It rounds cumulative debt payments to keep the balance consistent. A conversion that would erase a small payment, settle an open debt through rounding or exceed the amount limit stops without changing the account. Reload other open tabs after a change. If the connection drops, check the saved currency before trying again.
 
+## External PostgreSQL
+
+Leave the database fields blank to use the included PostgreSQL 17 service. To share a server with other apps, give Centlet its **own database and login**. A fresh install needs only five fields in `.env`. The new Compose template automatically skips the bundled database and puts the files and keys in one host folder.
+
+**Already using Centlet?** Keep your current settings to stay on the bundled database. To switch, follow [the migration procedure](#move-from-bundled-postgresql). Use the app, Compose file and database section from the same release, starting with v0.2.3. Changing the host does not move records, attachments or keys.
+
+### Start with a new database
+
+1. On your PostgreSQL 17 server, create an empty database and a dedicated login that owns it. Use your usual database manager or run these commands in `psql` as the server administrator. Choose unused names. The password prompt keeps the password out of SQL history.
+
+```sql
+CREATE ROLE centlet LOGIN;
+\password centlet
+CREATE DATABASE centlet OWNER centlet;
+REVOKE ALL ON DATABASE centlet FROM PUBLIC;
+```
+
+2. In the supplied `.env`, fill in these fields. Keep the automatic settings directly below them. Use single quotes around the password, especially if it contains a dollar sign or a hash.
+
+```dotenv
+CENTLET_DB_HOST=host.docker.internal
+CENTLET_DB_PORT=5432
+CENTLET_DB_NAME=centlet
+CENTLET_DB_USER=centlet
+CENTLET_DB_PASSWORD='replace-with-your-password'
+```
+
+3. Run `docker compose up -d --wait` and check `docker compose ps`. Only `web` should be running in this project. Centlet creates the tables, checks the encryption key on subsequent starts and stops if it cannot use the configured database. It never creates or changes PostgreSQL logins on an external server.
+
+[Docker Desktop](https://docs.docker.com/desktop/features/networking/networking-how-tos/) resolves `host.docker.internal` to the computer running Docker. Allow connections from Docker for the Centlet database and login only. Keep PostgreSQL off the public internet. On Linux Docker Engine, use a reachable private hostname or configure the host gateway first.
+
+**Connection security.** The Docker Desktop host alias defaults to a local connection without TLS. Other hosts default to `CENTLET_DB_SSL=verify-full`. Use a DNS name matching a trusted server certificate. For a private CA, put its public certificate in `storage/private/app/db-ca.crt` before starting. Use `CENTLET_DB_SSL=disable` only on a trusted local connection. Never share `.env` or the output of `docker compose config`.
+
+**Permissions.** Use a dedicated login without superuser, role creation, database creation, replication, row security bypass or memberships. The single login owns its schema and can change it. For stronger separation, create a second unprivileged login for the app, grant it `CONNECT` on this database, and use it for `CENTLET_DB_USER` and `CENTLET_DB_PASSWORD`. Put the original owner's credentials in `CENTLET_DB_OWNER` and `CENTLET_DB_OWNER_PASSWORD`. Startup then uses the owner to update the schema. The web and reminder connections use the restricted login. Protect access to Docker and the host in either mode.
+
+### Back up and restore external PostgreSQL
+
+Keep two matching pieces together. Save a full backup of the Centlet database on your PostgreSQL server and the **entire** host `storage/` folder. With the supplied external settings, `storage/files/` holds encrypted receipts, account backups and logs. `storage/private/app/master` unlocks the encrypted records. **Losing that key makes the records unreadable.** Preserve file permissions, restrict access and encrypt off-site copies. Keep a secure copy of `.env` or recreate the settings on the destination.
+
+1. Stop writes with `docker compose stop web`. Use your server backup tool or [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) as a backup operator with access to every row, including tables with forced row security. The bundled backup scripts only work with the bundled service.
+
+```sh
+pg_dump -U postgres -Fc -d centlet -f centlet.dump
+```
+
+2. Copy the entire host folder while the app is stopped. Restart the source with `docker compose start web` if keeping it in service.
+3. To recover, create the same role names and an empty database with the same owner on the destination. Passwords may change. Copy the folder back before starting Centlet. Restore only a trusted archive. Run the following on the **destination** with your database administrator account. The last command invalidates restored sessions and pending codes.
+
+```sh
+pg_restore --exit-on-error --single-transaction -U postgres -d centlet centlet.dump
+psql -U postgres -d centlet -v ON_ERROR_STOP=1 -c "TRUNCATE sessions, challenges, mail"
+```
+
+4. Set the destination's connection details in `.env`. Start the same Centlet version with `docker compose up -d --wait`. Check the balances, open a receipt and verify a saved backup before retiring the old copy. Keep outbound delivery off during test restores.
+
+### Move from bundled PostgreSQL
+
+Use this once to move an existing installation to a dedicated database on another PostgreSQL 17 server. Keep the original installation for rollback. Do not start two copies against the same files.
+
+1. First upgrade the source **in bundled mode** so all receipts are already on disk. Stop writes with `docker compose stop web`, leave `db` running and make a [full backup](#backups-and-updates). Keep the dump, both folders and the old configuration together.
+2. Set up a separate destination folder with the new Compose file and template. Use a new Compose project name for testing. Follow [the new database steps](#start-with-a-new-database) but **do not start Centlet yet**. Use the single login that owns the new empty database. Copy the old storage contents into `storage/files/` and the original private `app/master` and `app/mail.json` into `storage/private/app/`. Preserve permissions. The bundled PostgreSQL passwords are unnecessary here.
+3. On the destination, use PostgreSQL's [archive list](https://www.postgresql.org/docs/17/app-pgrestore.html) to leave out the old role policies. Centlet recreates the policies for the new login at startup. The example assumes the new database and its owner are both named `centlet`. Use the trusted dump from step 1. Run this in PowerShell with the PostgreSQL tools installed.
+
+```powershell
+pg_restore --list database.dump | Where-Object { $_ -notmatch ' POLICY public ' } | Set-Content restore.list -Encoding ascii
+if ($LASTEXITCODE) { throw 'Unable to read the archive' }
+pg_restore -U postgres --role=centlet --no-owner --no-privileges --use-list=restore.list --exit-on-error --single-transaction -d centlet database.dump
+if ($LASTEXITCODE) { throw 'Restore failed' }
+psql -U postgres -d centlet -v ON_ERROR_STOP=1 -c "TRUNCATE sessions, challenges, mail"
+if ($LASTEXITCODE) { throw 'Session reset failed' }
+```
+
+4. Start the destination with `docker compose up -d --wait`. Verify sign-in, balances, an existing receipt and a saved backup. If a check fails, stop the destination and investigate before accepting new entries. The old installation remains available with its original settings and volume.
+
 ## Storage folder
 
 The web container mounts `${CENTLET_STORAGE:-./storage}` at `/storage`. This is a Docker host path, separate from the private keys and PostgreSQL volume. The default is next to `compose.yaml`. Each installation needs its own storage folder. Keep it out of public web roots, source control and shared folders. The host owner and the application user (Linux UID 1000) need access.
@@ -75,7 +149,9 @@ The default private folder is outside the project. On Windows, paste `%USERPROFI
 
 Deleted attachments remain available for saved backups that reference them. Unreferenced files become eligible for cleanup after 24 hours. Downloaded account ZIPs alone do not keep their files on the host.
 
-**For a full installation**, keep the PostgreSQL database, storage folder, private folder and a protected copy of your server's `.env`. The master key in `app/master` inside the private folder is needed to read encrypted records. Docker stores the database outside the project folder in `centlet-cloud_dbdata`. A source ZIP or account export alone cannot restore the installation.
+**For an external database**, follow [external backup and recovery](#back-up-and-restore-external-postgresql).
+
+**For a full bundled installation**, keep the PostgreSQL database, storage folder, private folder and a protected copy of your server's `.env`. The master key in `app/master` inside the private folder is needed to read encrypted records. Docker stores the database outside the project folder in `centlet-cloud_dbdata`. A source ZIP or account export alone cannot restore the installation.
 
 If you started with the two Docker files, create a `scripts` subfolder alongside `compose.yaml`. Save [Backup Centlet.bat](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/Backup%20Centlet.bat) on Windows or [backup.sh](https://raw.githubusercontent.com/buildneststudio/Centlet/main/scripts/backup.sh) on Linux and macOS in that subfolder.
 
@@ -124,7 +200,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.2` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
+With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.3` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
 
 The first upgrade from database attachments writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. For an upgrade from the old five-service layout, remove retired containers with `--remove-orphans` only if this Compose project is dedicated to Centlet.
 
@@ -132,7 +208,7 @@ For an offline installer with `centlet.tar`, load the bundled image first with `
 
 ## Startup and isolation
 
-- `db` runs PostgreSQL 17 on the internal Docker network. It waits for the administrative password on a new install. The PostgreSQL port stays private.
+- In bundled mode, `db` runs PostgreSQL 17 on the internal Docker network. It waits for the administrative password on a new install. The PostgreSQL port stays private.
 - `web` creates missing directories and generates credentials only for a new installation. Partial or invalid key sets stop startup. The short-lived setup process waits for PostgreSQL, takes a transaction lock, checks the master key and applies schema changes before the HTTP listener starts.
 - The supervisor drops its setup privileges before starting the web and reminder processes. Both run as UID 1000 with a read-only application filesystem. The provisioning mount sits beneath a root-only directory. The runtime sees application keys under `/keys` read-only. A child process exit stops the container so Docker can restart the pair.
 - One Centlet web container is intended for one installation. Use a dedicated host account for Docker and keep access to its socket restricted. Check backups, delivery and restore procedures before exposing the site to users.
@@ -200,7 +276,7 @@ You can skip these on a new installation. Explicit settings take priority over a
 | `CENTLET_ALLOW_SIGNUPS` | [Allow new accounts](#control-sign-ups) across this server. Defaults to `true`. |
 | `CENTLET_PORT` | Local HTTP port, default 4175. The older `CENTLET_CLOUD_PORT` is still accepted. |
 | `CENTLET_STORAGE` | Uploads, backups and logs. Defaults to `./storage`. |
-| `CENTLET_KEYS` | Private directory containing `admin` and `app`. Defaults to `~/.centlet/<project-name>`. |
+| `CENTLET_KEYS` | Private directory. Defaults to `~/.centlet/<project-name>` with bundled PostgreSQL. The [external template](#external-postgresql) uses `./storage/private` and sets `CENTLET_STORAGE` to `./storage/files`. |
 | `CENTLET_TUNNEL_ORIGIN` | `off` for local only, `auto` for host Cloudflare Tunnel or an exact HTTPS origin such as `https://finance.example.com` to restrict access to one domain alongside localhost. |
 | `CENTLET_PUBLIC_ORIGIN` | An exact HTTPS address for a public-only reverse proxy. Leave the tunnel option unset. |
 | `CENTLET_TRUSTED_PROXY` | Optional exact peer IP for client rate limits. Configure only when the peer exclusively represents your trusted proxy. |

@@ -14,9 +14,15 @@ if(source.split(registry).length!==2||/^\s*build:/m.test(source))throw Error('Un
 const compose=source.replace(registry,fromSource?'    build: ./app':'    image: '+image);
 // Never package the operator's .env. Refuse customized templates containing credentials.
 const template=fs.readFileSync(path.join(root,'.env.example'),'utf8');
+const storageDefaults=new Set([
+  'CENTLET_BUNDLED_DB=${CENTLET_DB_HOST:+0}',
+  'CENTLET_STORAGE=${CENTLET_DB_HOST:+./storage/files}',
+  'CENTLET_KEYS=${CENTLET_DB_HOST:+./storage/private}'
+]);
 for(const line of template.split(/\r?\n/)){
-  const setting=line.replace(/^\s*#\s*(?=(?:SMTP_|TELEGRAM_)\w+\s*=)/,'');
-  if(setting.trim()&&!setting.trim().startsWith('#')&&!/^(CENTLET_ALLOW_SIGNUPS=true|SMTP_PORT=465|(?:SMTP_(?:HOST|USER|PASSWORD|FROM)|TELEGRAM_(?:ACCOUNT_EMAIL|BOT_TOKEN|CHAT_ID))=(?:'')?)$/.test(setting))
+  if(storageDefaults.has(line))continue;
+  const setting=line.replace(/^\s*#\s*(?=(?:SMTP_|TELEGRAM_|CENTLET_DB_(?!SSL))\w+\s*=)/,'');
+  if(setting.trim()&&!setting.trim().startsWith('#')&&!/^(CENTLET_ALLOW_SIGNUPS=true|SMTP_PORT=465|(?:CENTLET_DB_(?:HOST|PORT|NAME|USER|PASSWORD)|SMTP_(?:HOST|USER|PASSWORD|FROM)|TELEGRAM_(?:ACCOUNT_EMAIL|BOT_TOKEN|CHAT_ID))=(?:'')?)$/.test(setting))
     throw Error('Restore the blank .env.example template before packaging.');
 }
 fs.mkdirSync(out);

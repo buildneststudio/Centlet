@@ -64,6 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           node --test tests/unit/*.test.cjs
+          node --test tests/integration/postgres-config.cjs
           node scripts/package.cjs source Centlet
           docker compose -f Centlet/compose.yaml config --quiet
           qa=(docker compose -p centlet-capacity -f compose.yaml)

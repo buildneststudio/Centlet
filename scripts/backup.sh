@@ -3,6 +3,10 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
+if docker compose exec -T --user node web node -e "process.exit(process.env.CENTLET_DB_HOST?0:1)" 2>/dev/null; then
+  echo "External PostgreSQL is enabled. Back up that database and the complete storage folder. See docs/self-hosting.md." >&2
+  exit 1
+fi
 base="${CENTLET_BACKUP_DIR:-$HOME/.centlet/backups}"
 mkdir -p "$base"
 folder=$(mktemp -d "$base/centlet-$(date +%Y%m%d-%H%M%S)-XXXXXX")

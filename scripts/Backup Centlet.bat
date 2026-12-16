@@ -2,6 +2,12 @@
 setlocal
 cd /d "%~dp0.." || exit /b 1
 if exist "%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin\docker.exe" set "PATH=%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin;%PATH%"
+docker compose exec -T --user node web node -e "process.exit(process.env.CENTLET_DB_HOST?0:1)" 2>nul
+if not errorlevel 1 (
+  echo External PostgreSQL is enabled. Back up that database and the complete storage folder. See docs/self-hosting.md.
+  if /i not "%~1"=="--quiet" pause
+  exit /b 1
+)
 set "stamp="
 for /f %%T in ('powershell.exe -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss-fffffff"') do set "stamp=%%T"
 if not defined stamp goto failed

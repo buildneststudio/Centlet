@@ -72,6 +72,12 @@ test('Centlet account diagnostics and transactional audit',async t=>{
       await ar('save',{rev:0,ledger,files:[]},409);
       const {rows:[r]}=await pool.query("SELECT has_table_privilege(current_user,'financial_audit','INSERT,DELETE,UPDATE,TRUNCATE,SELECT') granted");
       assert.equal(r.granted,false);
+      // Even a single external login cannot write a history row directly.
+      await assert.rejects(transaction(async q=>{
+        await scope(q,a.id);
+        await q(`INSERT INTO financial_audit(user_id,operation,kind,record_id,source,request_id,previous,current_value)
+          VALUES($1,'INSERT','transaction','direct','manual',NULL,NULL,NULL)`,[a.id]);
+      }),{code:'42501'});
       await assert.rejects(transaction(async q=>{
         await scope(q,a.id);
         await q("UPDATE records SET fingerprint='invalid',audit_state=NULL WHERE user_id=$1",[a.id]);

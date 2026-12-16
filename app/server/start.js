@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 
 // Setup runs before any network listener. Only the short-lived child loads
-// the administrator password. The web and mail processes inherit no privileges.
+// the bundled administrator password. External setup uses a separate owner.
 const children=new Set();
 const logs=require('./logs');
 const began=Date.now();
@@ -80,9 +80,13 @@ async function runtime(success){
 }
 // Report configuration mistakes in plain language before launching any workers.
 try{
+  const {databaseSettings}=require('./postgres');
+  if(databaseSettings())databaseSettings(process.env,true);
   require('./smtp').deliveryConfig();
 }catch(error){
   console.error('Centlet setup:',error.message);
   process.exit(1);
 }
 launch('init',runtime);
+// Only schema setup uses the external owner. Do not pass it to the worker.
+delete process.env.CENTLET_DB_OWNER_PASSWORD;

@@ -66,7 +66,7 @@ The designated account opens **Settings → Logs → Browse logs → Temporary D
 
 ## Financial history
 
-PostgreSQL triggers record inserts, edits and deletes of records and meaningful preference changes in `financial_audit`. The application role cannot directly read, insert, change, truncate or delete this history. The same database transaction covers the change and its audit entry. If a write fails or the response is interrupted, reload before retrying to confirm the committed state.
+PostgreSQL triggers record inserts, edits and deletes of records and meaningful preference changes in `financial_audit`. The runtime cannot directly read, insert, change, truncate or delete this history under the installed permissions. In [single-login external mode](self-hosting.md#external-postgresql) the login owns the schema and can change those permissions. Use a separate setup owner to keep schema changes out of the runtime login. The same database transaction covers the change and its audit entry. If a write fails or the response is interrupted, reload before retrying to confirm the committed state.
 
 The database stores the user and record IDs, operation, UTC-capable timestamp, transaction and request references, source, fingerprints and encrypted projections of approved financial fields. Debt snapshots include installment IDs, dates and amounts. Categories include names. Notes, attachments and credentials are excluded. Ordinary preferences and reminder options are stored as structured fields. A connected flag represents Telegram. The recurring source describes the automatic marker in a newly created payment. It is not proof that a bank paid a charge.
 

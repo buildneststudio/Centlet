@@ -66,7 +66,7 @@ test('source installer has the server, schema, web manifest and mobile icons',t=
   assert.match(read(out,'compose.yaml'),/build: \.\/app/);
   assert.doesNotMatch(read(out,'compose.yaml'),/ghcr\.io|CENTLET_VERSION/);
   const manifest=JSON.parse(read(out,'app/public/manifest.webmanifest'));
-  const files=['server/start.js','server/audit.sql','package-lock.json','Dockerfile','.dockerignore',
+  const files=['server/start.js','server/postgres.js','server/audit.sql','package-lock.json','Dockerfile','.dockerignore',
     'server/receipt-format.js','public/js/report-reader.js','public/js/warranty-data.js',
     'public/js/warranties.js','public/css/warranties.css',
     'public/index.html','public/js/welcome.js','public/css/welcome.css',
@@ -98,7 +98,8 @@ test('packaging rejects private settings in the shared template before copying',
   fs.mkdirSync(path.dirname(script));
   fs.copyFileSync(path.join(root,'scripts/package.cjs'),script);
   fs.copyFileSync(path.join(root,'compose.yaml'),path.join(dir,'compose.yaml'));
-  for(const setting of ['SMTP_PASSWORD=sample','# TELEGRAM_BOT_TOKEN=sample']){
+  for(const setting of ['SMTP_PASSWORD=sample','# TELEGRAM_BOT_TOKEN=sample',
+    'CENTLET_DB_PASSWORD=sample','# CENTLET_DB_OWNER_PASSWORD=sample', "# CENTLET_DB_PASSWORD='sample'"]){
     fs.writeFileSync(path.join(dir,'.env.example'),setting);
     assert.throws(()=>execFileSync(process.execPath,[script,'source',out],{stdio:'pipe'}),/blank .env.example/);
     assert.equal(fs.existsSync(out),false);

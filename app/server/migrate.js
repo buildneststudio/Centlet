@@ -1,27 +1,79 @@
 'use strict';
-const {Client}=require('pg');
-const {readFileSync:read}=require('node:fs');
+const {Client,escapeIdentifier}=require('pg');
+const {readFileSync:read,existsSync}=require('node:fs');
 const {createHmac}=require('node:crypto');
 const {setTimeout:wait}=require('node:timers/promises');
+const {databaseSettings}=require('./postgres');
 
-async function connect(password){
+async function connect(options){
   const deadline=Date.now()+90000;
   while(true){
-    const db=new Client({host:'db',user:'postgres',database:'centlet',password,connectionTimeoutMillis:3000});
+    const db=new Client({...options,connectionTimeoutMillis:5000});
     try{
       await db.connect();
       return db;
     }catch(error){
       await db.end().catch(()=>{});
-      if(error.code==='28P01'||Date.now()>=deadline)throw error;
+      if(['28P01','28000','3D000','42501'].includes(error.code)||Date.now()>=deadline)throw error;
       await wait(1000);
     }
   }
 }
-async function migrate(dir){
-  const db=await connect(read(dir+'/admin/password','utf8').trim());
+function rejectSetup(code){throw Object.assign(Error(),{code});}
+
+// PostgreSQL roles belong to the whole cluster. Never create, change or grant
+// membership of a role on an operator's server, even during an upgrade.
+async function verifyLogin(db,options,owner){
+  const {rows:[login]}=await db.query(`SELECT current_user AS role, current_database() AS name,
+      d.datdba=r.oid AS owns, r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR
+      r.rolreplication OR r.rolbypassrls OR EXISTS(
+        SELECT FROM pg_auth_members WHERE member=r.oid
+      ) AS privileged
+    FROM pg_roles r JOIN pg_database d ON d.datname=current_database()
+    WHERE r.rolname=current_user`);
+  if(!login||login.role!==options.user||login.name!==options.database||login.privileged||login.owns!==owner)
+    rejectSetup('UNSAFE_ROLE');
+}
+async function prepareExternal(db,owner,app,initialize){
+  await verifyLogin(db,owner,true);
+  if(app.user!==owner.user){
+    const runtime=await connect(app);
+    try{await verifyLogin(runtime,app,false);}finally{await runtime.end();}
+  }
+  const {rows:[target]}=await db.query(`SELECT to_regclass('public.key_check') IS NOT NULL AS installed,
+    EXISTS(SELECT FROM pg_class WHERE relnamespace='public'::regnamespace)
+    OR EXISTS(SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace)
+    OR EXISTS(SELECT FROM pg_namespace WHERE nspname <> 'public'
+      AND nspname <> 'information_schema' AND left(nspname,3)<>'pg_') AS occupied`);
+  if(!target.installed&&target.occupied)rejectSetup('UNSAFE_DATABASE');
+  if(target.installed){
+    if(!existsSync('/keys/master'))rejectSetup('RESTORE_ORIGINAL_MASTER_KEY');
+    await verifyKey(db);
+    // The owner cannot read legacy rows protected by forced RLS.
+    if((await db.query("SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.files') AND attname='body' AND NOT attisdropped")).rowCount)
+      rejectSetup('LEGACY_FILES');
+  }
+  initialize();
+}
+function keyProof(){
+  return createHmac('sha256',Buffer.from(read('/keys/master','utf8').trim(),'hex')).update('centlet-key-check').digest('hex');
+}
+async function verifyKey(db){
+  if(!(await db.query('SELECT 1 FROM public.key_check WHERE proof=$1',[keyProof()])).rowCount)
+    rejectSetup('RESTORE_ORIGINAL_MASTER_KEY');
+}
+async function migrate(dir,initialize){
+  const app=databaseSettings();
+  const owner=databaseSettings(process.env,true)||{host:'db',user:'postgres',database:'centlet',
+    password:read(dir+'/admin/password','utf8').trim()};
+  const db=await connect(owner);
   try{
-    await applySchema(db);
+    await db.query(`BEGIN;
+      SET LOCAL lock_timeout='30s';
+      SELECT pg_advisory_xact_lock(743191846);`);
+    if(app)await prepareExternal(db,owner,app,initialize);
+    else await setupBundledLogin(db);
+    await applySchema(db,escapeIdentifier(app?.user||'centlet_app'),app?.user===owner.user);
   }catch(error){
     await db.query('ROLLBACK').catch(()=>{});
     throw error;
@@ -29,18 +81,18 @@ async function migrate(dir){
     await db.end();
   }
 }
-async function applySchema(db){
+async function setupBundledLogin(db){
   const pw=read('/keys/database','utf8').trim();
   if(!/^[a-f0-9]{64}$/.test(pw)) throw Error();
-  await db.query(`BEGIN;
-    SET LOCAL lock_timeout='30s';
-    SELECT pg_advisory_xact_lock(743191846);
-    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-    CREATE TABLE IF NOT EXISTS key_check(singleton boolean PRIMARY KEY CHECK(singleton),proof text NOT NULL);
-    DO $$ BEGIN
+  await db.query(`DO $$ BEGIN
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='centlet_app') THEN CREATE ROLE centlet_app; END IF;
     END $$;
-    ALTER ROLE centlet_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${pw}';
+    ALTER ROLE centlet_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '${pw}';`);
+}
+async function applySchema(db,role,singleLogin){
+  await db.query(`REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+    GRANT USAGE ON SCHEMA public TO ${role};
+    CREATE TABLE IF NOT EXISTS key_check(singleton boolean PRIMARY KEY CHECK(singleton),proof text NOT NULL);
     CREATE TABLE IF NOT EXISTS users(
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text UNIQUE NOT NULL, username text NOT NULL,
       pass text NOT NULL, factor text, last_step bigint NOT NULL DEFAULT -1, recovery text[] NOT NULL DEFAULT '{}',
@@ -105,13 +157,10 @@ async function applySchema(db){
     END $cleanup$;
     DROP TRIGGER IF EXISTS detach ON files;
     CREATE TRIGGER detach AFTER DELETE ON files FOR EACH ROW EXECUTE FUNCTION mark_unused();
-    GRANT SELECT,INSERT,UPDATE,DELETE ON users,sessions,challenges,limits,mail,preferences,records,files,account_copies,copy_links,unused_files TO centlet_app;
+    GRANT SELECT,INSERT,UPDATE,DELETE ON users,sessions,challenges,limits,mail,preferences,records,files,account_copies,copy_links,unused_files TO ${role};
   `);
-  const proof=createHmac('sha256',Buffer.from(read('/keys/master','utf8').trim(),'hex')).update('centlet-key-check').digest('hex');
-  await db.query('INSERT INTO key_check VALUES(true,$1) ON CONFLICT DO NOTHING',[proof]);
-  if(!(await db.query('SELECT 1 FROM key_check WHERE proof=$1',[proof])).rowCount){
-    throw Object.assign(Error(),{code:'RESTORE_ORIGINAL_MASTER_KEY'});
-  }
+  await db.query('INSERT INTO key_check VALUES(true,$1) ON CONFLICT DO NOTHING',[keyProof()]);
+  await verifyKey(db);
   await require('./attachments').migrate(db);
   await db.query('ALTER TABLE files ALTER COLUMN locator SET NOT NULL, ALTER COLUMN wrapped_key SET NOT NULL');
   for(const table of ['preferences','records','files','account_copies','copy_links','unused_files']){
@@ -119,9 +168,22 @@ async function applySchema(db){
     await db.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
       ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
       DROP POLICY IF EXISTS private_account ON ${table};
-      CREATE POLICY private_account ON ${table} TO centlet_app USING (${check}) WITH CHECK (${check});`);
+      CREATE POLICY private_account ON ${table} TO ${role} USING (${check}) WITH CHECK (${check});`);
   }
-  await db.query(read(__dirname+'/audit.sql','utf8'));
+  await db.query(read(__dirname+'/audit.sql','utf8').replaceAll('centlet_app',role));
+  // With one external login, the trigger and the app run as the same role.
+  // Limit writes to the trigger's columns and enforce its context with RLS.
+  // A separate owner remains the stronger option against schema changes.
+  await db.query('DROP POLICY IF EXISTS audit_trigger_insert ON public.financial_audit');
+  if(singleLogin){
+    await db.query(`ALTER TABLE public.financial_audit FORCE ROW LEVEL SECURITY;
+      GRANT INSERT(user_id,operation,kind,record_id,source,request_id,previous,current_value)
+        ON public.financial_audit TO ${role};
+      CREATE POLICY audit_trigger_insert ON public.financial_audit FOR INSERT TO ${role}
+        WITH CHECK (pg_trigger_depth() > 0);`);
+  }else{
+    await db.query('ALTER TABLE public.financial_audit NO FORCE ROW LEVEL SECURITY');
+  }
   await db.query(`ALTER TABLE account_copies ADD COLUMN IF NOT EXISTS request_id uuid;
     ALTER TABLE mail ADD COLUMN IF NOT EXISTS request_id uuid;
     CREATE TABLE IF NOT EXISTS centlet_release(singleton boolean PRIMARY KEY CHECK(singleton),version text NOT NULL)`);

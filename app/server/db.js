@@ -4,7 +4,9 @@ const crypto=require('node:crypto');
 const {Pool}=require('pg');
 const logs=require('./logs');
 const read=file=>fs.readFileSync('/keys/'+file,'utf8').trim();
-const options={host:'db',user:'centlet_app',database:'centlet',password:read('database'),
+const connection=require('./postgres').databaseSettings()||
+  {host:'db',user:'centlet_app',database:'centlet',password:read('database')};
+const options={...connection,
   max:10,connectionTimeoutMillis:5000,statement_timeout:15000,idle_in_transaction_session_timeout:30000};
 const pool=new Pool(options);
 // A login holding a transaction must not have to wait for another slot in the same pool.

@@ -24,6 +24,8 @@ Keep test mode local. Anyone with Docker access can read the test inbox. To stop
 
 ## Server setup
 
+Use the included database or [connect an existing PostgreSQL server](docs/self-hosting.md#external-postgresql) before starting Centlet for the first time.
+
 On a fresh installation, copy [`.env.example`](.env.example) to `.env` if needed. [Configure email](docs/self-hosting.md#email) before the first sign-up. Keep the settings file private.
 
 Hosting privately? Create your account, then [close sign-ups](docs/self-hosting.md#control-sign-ups) with `CENTLET_ALLOW_SIGNUPS=false` in `.env`.

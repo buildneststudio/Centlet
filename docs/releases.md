@@ -1,5 +1,7 @@
 # Publishing a release
 
+[v0.2.3 · External PostgreSQL](releases/v0.2.3.md) · [v0.2.2 · Transactions, warranties and reports](releases/v0.2.2.md) · [All releases](https://github.com/buildneststudio/Centlet/releases)
+
 The root `compose.yaml` uses the published Docker image. Release installers use a fixed version. For local development, add `-f compose.yaml -f app/compose.build.yaml` to the Compose command. All three paths share the same storage layout.
 
 ## Docker updates
@@ -7,6 +9,8 @@ The root `compose.yaml` uses the published Docker image. Release installers use 
 On a public repository, each push to `main` runs tests and builds a Linux image for AMD64 and ARM64. A pull request only runs the checks. The workflow uses its own short-lived token for GitHub Container Registry. Never put a registry token in Centlet’s `.env`.
 
 The workflow pulls the new image by digest, starts it with a disposable database, verifies the bundled source and exercises accounts. Only a successful run for the current head of `main` moves `ghcr.io/buildneststudio/centlet:latest`. Each build also has a `sha-<full commit ID>` tag. A local commit needs to be pushed to GitHub to trigger a build.
+
+The README image counter uses the public [package total](https://github.com/buildneststudio/Centlet/pkgs/container/centlet). **Refresh image downloads** checks it daily and updates only `image-downloads.svg` on the `badges` branch. If GitHub changes its page or the request fails, the last verified count stays visible. You can run the workflow manually after a release.
 
 For the first publication, check package visibility in GitHub Packages. Use a signed-out client to verify both [setup files](../README.md#quick-start) and `docker compose pull`. A public repository can have a private package. Review configuration and storage compatibility before merging future changes.
 

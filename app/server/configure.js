@@ -6,6 +6,7 @@ const {transport}=require('./smtp');
 
 async function check(){
   const sites=configuredSites(process.env,emailAvailable,'/keys',mailFromEnv);
+  console.log('PostgreSQL: '+(process.env.CENTLET_DB_HOST?'external':'bundled'));
   console.log('Email: '+(mailFromEnv?'SMTP from .env':emailAvailable?'SMTP from private file':'local test inbox'));
   if(sites.primary.local)console.log('Local address: '+sites.primary.url.origin);
   if(sites.auto)console.log('Cloudflare Tunnel: automatic. Use HTTP to 127.0.0.1:'+sites.primary.url.port+' on this host.');
