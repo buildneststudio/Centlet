@@ -21,16 +21,19 @@ const master=Buffer.from(read('master'),'hex');
 if(master.length!==32) throw Error('Invalid key');
 const key=purpose=>crypto.createHmac('sha256',master).update(purpose).digest();
 const credentialPepper=key('credential-pepper-v1');
-const mac=value=>crypto.createHmac('sha256',key('lookup-v1')).update(value).digest('hex');
+// These two domain keys depend only on the process's startup key. Derive
+// them once, leaving each record's IV, authentication tag and AAD independent.
+const lookupKey=key('lookup-v1'),sealKey=key('seal-v1');
+const mac=value=>crypto.createHmac('sha256',lookupKey).update(value).digest('hex');
 const secureEqual=(a,b)=>typeof a==='string' && typeof b==='string' && crypto.timingSafeEqual(key(a),key(b));
 const random=()=>crypto.randomBytes(32).toString('hex');
-function encrypt(tag,data,secret=key('seal-v1')){
+function encrypt(tag,data,secret=sealKey){
   const iv=crypto.randomBytes(12);
   const cipher=crypto.createCipheriv('aes-256-gcm',secret,iv);
   cipher.setAAD(Buffer.from(tag));
   return Buffer.concat([iv,cipher.update(data),cipher.final(),cipher.getAuthTag()]);
 }
-function decrypt(tag,b,secret=key('seal-v1')){
+function decrypt(tag,b,secret=sealKey){
   const cipher=crypto.createDecipheriv('aes-256-gcm',secret,b.subarray(0,12));
   cipher.setAAD(Buffer.from(tag));
   cipher.setAuthTag(b.subarray(-16));
@@ -104,10 +107,12 @@ if(!['test','smtp'].includes(mail.mode))throw Error('Invalid mail configuration'
 const mailConfig=()=>mail;
 const testMail=mail.mode==='test',emailAvailable=smtpConfigured(mail),mailFromEnv=!!delivery.mail;
 const serverTelegram=email=>telegramFor(delivery,email);
+// Leave older installations open. An explicitly empty or invalid value closes registration.
+const allowSignups=(process.env.CENTLET_ALLOW_SIGNUPS??'true').trim().toLowerCase()==='true';
 // Recheck eligibility at delivery time. Another tab or device may already
 // have created the account or changed its credentials since the request.
 const activeMail=`FROM mail m JOIN challenges c ON c.token=m.token
   LEFT JOIN users u ON u.email=c.email
   WHERE c.step='email' AND c.code IS NOT NULL AND c.expires>now()
-    AND ((c.purpose='signup' AND u.id IS NULL) OR (c.purpose='reset' AND u.generation=c.generation))`;
-module.exports={pool,random,mac,secureEqual,encrypt,decrypt,seal,open,fail,transaction,scope,limit,mailConfig,testMail,smtpConfigured,emailAvailable,mailFromEnv,serverTelegram,credentialPepper,activeMail};
+    AND ((${allowSignups} AND c.purpose='signup' AND u.id IS NULL) OR (c.purpose='reset' AND u.generation=c.generation))`;
+module.exports={pool,random,mac,secureEqual,encrypt,decrypt,seal,open,fail,transaction,scope,limit,mailConfig,testMail,smtpConfigured,emailAvailable,mailFromEnv,serverTelegram,credentialPepper,activeMail,allowSignups};

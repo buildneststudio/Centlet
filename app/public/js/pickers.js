@@ -63,20 +63,21 @@ window.createPickers = ({store, icon, esc, formatDate}) => {
     return `${categorySymbol(cat,'picker-symbol')}
       <span${cat?'':' class="muted"'}>${esc(cat?.name || 'Choose category')}</span>${icon('down')}`;
   }
-  function categoryField(id, name = 'categoryId') {
-    return `<button class="choice-field" type="button" aria-haspopup="dialog" data-choose-category aria-label="Category, ${esc(store.get().categories.find(c=>c.id===id)?.name||'Choose category')}">${categoryLabel(id)}</button>
+  function categoryField(id, name = 'categoryId', optional=false) {
+    return `<button class="choice-field" type="button" aria-haspopup="dialog" data-choose-category ${optional?'data-optional':''} aria-label="Category, ${esc(store.get().categories.find(c=>c.id===id)?.name||'Choose category')}">${categoryLabel(id)}</button>
       <input type="hidden" name="${name}" value="${esc(id)}">`;
   }
-  function categoryPicker(trigger,selected,select,{filter=false,cats=store.get().categories}={}) {
+  function categoryPicker(trigger,selected,select,{filter=false,cats=store.get().categories,sourceTabs=''}={}) {
     const empty=filter?'All categories':trigger.hasAttribute('data-optional')?'No category':'';
     const choices=empty?[{id:'',name:empty},...cats]:cats;
-    const d = panel(filter ? 'Filter by category' : 'Choose category',
-      `<div class="search-wrap">${icon('search')}<input type="search" placeholder="Search categories" aria-label="Search categories"></div>
+    const d = panel(sourceTabs?'Filter transactions':filter ? 'Filter by category' : 'Choose category',
+      `${sourceTabs}<div class="search-wrap">${icon('search')}<input type="search" placeholder="Search categories" aria-label="Search categories"></div>
       <div class="choice-list">${choices.map(c=>`<button data-id="${esc(c.id)}" aria-pressed="${c.id===selected}">
         ${categorySymbol(c,'entry-icon')}
         <span>${esc(c.name)}</span>${c.id===selected ? icon('check') : ''}</button>`).join('')}
         <p class="empty" hidden>No matching categories.</p></div>`,'category-sheet',trigger);
     const buttons = [...d.querySelectorAll('[data-id]')];
+    for(const b of d.querySelectorAll('[data-action="source"]')) b.onclick=()=>{dismiss(d);select(selected,b.dataset.tab);};
     for (const b of buttons) b.onclick = () => { dismiss(d); select(b.dataset.id); };
     navigate(d,buttons);
   }

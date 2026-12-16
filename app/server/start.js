@@ -65,6 +65,11 @@ async function runtime(success){
   }
   await logs.start('web',until=>{if(worker?.connected)worker.send(until,()=>{});});
   if(stopping)return logs.close();
+  // Cancel unfinished registrations and their queued mail before serving requests.
+  // Reopening registration must not revive a previously verified signup.
+  const {pool,allowSignups}=require('./db');
+  if(!allowSignups)await pool.query("DELETE FROM challenges WHERE purpose='signup'");
+  if(stopping)return logs.close();
   logs.trace(()=>{
     logs.record('migration','info',{outcome:'ok',durationMs:Date.now()-began});
     logs.record('startup_checks','info',{outcome:'ok'});

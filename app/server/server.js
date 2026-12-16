@@ -5,7 +5,7 @@ const path=require('node:path');
 const logs=require('./logs');
 const diagnostics=require('./diagnostics');
 const {AsyncResource}=require('node:async_hooks');
-const {pool,mac,random,limit,transaction,fail,testMail,emailAvailable,mailFromEnv}=require('./db');
+const {pool,mac,random,limit,transaction,fail,testMail,emailAvailable,mailFromEnv,allowSignups}=require('./db');
 const {session,publicAuth,signIn,withCapacity,heartbeat}=require('./auth');
 const {sourceFor}=require('./source');
 const {account}=require('./ledger');
@@ -21,7 +21,8 @@ const files=[
   'assets/currency-flags.webp','assets/flag-icons.LICENSE.txt','assets/Inter-OFL.txt','assets/AGPL-3.0.txt',
   ...['calendar','wallet','receipt','donut'].map(name=>'assets/centlet-'+name+'.webp'),
   'css/app.css','css/account.css','css/welcome.css','css/insights.css','css/budgets.css','css/monthly.css','css/ledger.css',
-  ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','monthly','ledger-views','viewer','report-pdf','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
+  'css/warranties.css','js/warranty-data.js','js/warranties.js',
+  ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','monthly','ledger-views','viewer','report-reader','report-pdf','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
   ...fs.readdirSync('public/assets').filter(f=>f.endsWith('.svg')).map(f=>'assets/'+f)
 ];
 const assets=new Map(files.map(file=>['/'+file,fs.readFileSync(path.join('public',file))]));
@@ -93,7 +94,7 @@ async function api(req,res,site){
   observe(native?(action.startsWith('logs/')?'archive_download':'zip-download'):action,res);
   if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')fail('Invalid request.',403);
   if(!native&&(req.method!=='POST'||req.headers.origin!==site.url.origin||req.headers['x-centlet']!=='1'||req.headers['content-type']!==type))fail('Invalid request.',403);
-  if(action==='config')return send(res,200,{test:testMail});
+  if(action==='config')return send(res,200,{test:testMail,allowSignups});
   const cookies=[];
   const incoming=(req.headers.cookie||'').split(';').map(c=>c.trim());
   // Keep sessions, recovery and pending 2FA credentials isolated per automatic hostname.

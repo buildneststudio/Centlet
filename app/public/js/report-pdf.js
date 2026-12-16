@@ -39,8 +39,8 @@
       if(tx.subscriptionId)renewals+=tx.amount;
       if(details&&(ledger.incomeEnabled||tx.type==='expense'))entries.push(tx);
     }
-    entries.sort((a,b)=>b.date.localeCompare(a.date));
-    const due=[],horizon=store.addDays(today,29);
+    reports.recentFirst(entries);
+    const due=[],horizon=reports.commitmentEnd(today);
     for(const sub of ledger.subscriptions){
       for(const when of reports.datesInRange(sub,today,horizon))due.push({name:sub.name,when,amount:sub.amount,kind:'Subscription'});
     }
@@ -51,22 +51,27 @@
     due.sort((a,b)=>a.when.localeCompare(b.when));
     return {amounts,prior,priorName,through,budgets,renewals,entries,due,horizon,single};
   }
-  window.CentletPDF=async({ledger,start,end,today,details,number,band})=>{
+  window.CentletPDF=async({ledger,start,end,today,details,number,band,scope=null})=>{
     const {PDFDocument,StandardFonts,rgb,PDFName,PDFString}=await import('/js/pdf-lib.js');
     const doc=await PDFDocument.create();
     doc.setTitle('Centlet financial report');doc.setCreator('Centlet');
     const font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
-    const {amounts,prior,priorName,through,budgets,renewals,entries,due,horizon,single}=model(ledger,start,end,today,details);
+    // A filtered export must never draw the full account overview, even if
+    // the selection is empty or the user enables the transaction appendix.
+    const selected=scope?reports.recentFirst([...scope.entries]):[];
+    const {amounts,prior,priorName,through,budgets,renewals,entries,due,horizon,single}=scope?
+      {amounts:{},entries:details?selected:[]}:model(ledger,start,end,today,details);
     const {income,spending,categories}=amounts;
     const incomeOn=ledger.incomeEnabled,limit=budgets?.amounts.get('')||0;
     const money=n=>ledger.currency+' '+number(n);
     const change=n=>(n>0?'+':'')+number(n);
-    const names=['Financial overview',incomeOn?'Income and spending':'Spending comparison',
+    const names=scope?[scope.name]:['Financial overview',incomeOn?'Income and spending':'Spending comparison',
       budgets?'Category budgets':'Spending by category','Subscriptions and debts'];
+    const basePages=names.length;
     if(entries.length)names.push('Transaction details');
-    const contents=names.slice(1).map((label,i)=>({number:i+2,label,top:100*(181+i*38)/792}));
-    const numPages=4+Math.ceil(entries.length/pageSize);
-    const labels=Array.from({length:numPages},(_,i)=>names[Math.min(4,i)]);
+    const contents=scope?[]:names.slice(1).map((label,i)=>({number:i+2,label,top:100*(181+i*38)/792}));
+    const numPages=basePages+Math.ceil(entries.length/pageSize);
+    const labels=Array.from({length:numPages},(_,i)=>names[Math.min(basePages,i)]);
     const hex=v=>/^#[0-9a-f]{6}$/i.test(v)?v:blue;
     const color=v=>rgb(...hex(v).slice(1).match(/../g).map(h=>parseInt(h,16)/255));
     let page;
@@ -118,7 +123,7 @@
     function begin(i){
       page=doc.addPage([612,792]);
       text('Centlet',42,44,15,true,blue);
-      text('Financial report',42,61,10,false,grey);
+      text(scope?'Filtered report':'Financial report',42,61,10,false,grey);
       right('Prepared '+date(today),570,44,196,10,false,grey);
       right(ledger.currency,570,61,120,10,true);
       divider(74);
@@ -137,104 +142,125 @@
       rows.forEach(({cells,tint},i)=>{const y=top+step*(i+1);row(cells,y,false,tint);divider(y+9);});
       if(!rows.length)note('No records for this period.',top+step);
     }
+    function filteredSummary(){
+      const days=new Map(),sum=total(selected);
+      for(const tx of selected){
+        const day=days.get(tx.date)||{amount:0,count:0};
+        day.amount+=tx.amount;day.count++;
+        days.set(tx.date,day);
+      }
+      summary(scope.incoming?'Money in':'Total spent',number(sum),42,179,blue);
+      summary('Entries',selected.length,224,179);
+      summary('Average per entry',selected.length?number(Math.round(sum/selected.length)):'—',406,179);
+      divider(237);
+      heading('Daily totals',279);
+      table(['Date','Entries','Amount'],[...days].slice(0,12).map(([when,day])=>({
+        cells:[date(when),day.count,number(day.amount)]
+      })),312,[284,416,570],30);
+      if(days.size>12)note('Showing the 12 most recent days of '+days.size+'. Totals above include all matching entries.',710);
+    }
+    function fullSummary(){
+      let angle=30;
+      const slices=categories.length?categories:[{amount:1,color:rule}];
+      for(const cat of slices){
+        const size=300*cat.amount/(spending||1),gap=Math.min(.8,size*.06);
+        if(size>.001)page.drawSvgPath(band(angle+gap,angle+size-gap),{x:37,y:650,scale:.81,color:color(cat.color)});
+        angle+=size;
+      }
+      text('Total spent',158.5,249,10,false,grey,130,'center');
+      text(number(spending),158.5,275,19,true,ink,142,'center');
+      text(ledger.currency,158.5,293,10,true,grey,100,'center');
+      text('Contents',319,171,16,true);
+      contents.forEach(({label,number},i)=>{
+        const y=204+i*38;
+        dot(325,y-4,[good,blue,'#9250d6',grey][i]);
+        text(label,338,y,11,true,ink,195);
+        right(number,566,y,24,11,true,blue);rect(319,y+12,251,.8,rule);
+      });
+      divider(390);
+      summary('Spending',number(spending),42,420);
+      if(incomeOn){
+        summary('Income',number(income),224,420);
+        summary('Remaining',number(income-spending),406,420,income-spending<0?spendColor:good);
+      }else summary('Categories',categories.length,310,420);
+      divider(476);heading('Key findings',508);
+      const lead=categories[0];
+      if(lead){
+        dot(47,537,lead.color);
+        text(lead.name,59,541,12,true,ink,218);
+        right((100*lead.amount/spending).toFixed(1)+'% of spending',570,541,242,12,true);
+        note(money(lead.amount)+' in the largest spending category.',560);
+      }else note('No spending was recorded for this period.',544);
+      const delta=spending-(prior?.spending||0);
+      const comparison=!prior?'No earlier records to compare.':!delta?'Spending was unchanged.':
+        money(Math.abs(delta))+(delta>0?' more':' less')+' spent than in the previous period.';
+      text(comparison,42,595,12,true);
+      if(prior)note('Compared with '+priorName+'.',614);
+      text(limit?money(Math.abs(limit-spending))+(spending>limit?' above budget':' left in the budget'):
+        'Recorded payments only',42,650,12,true);
+      note('Upcoming payments are listed separately on page 4.',669);
+      note(details&&entries.length?'Includes individual transactions. Share this report privately.':'Individual transactions and attachments are excluded.',721);
+      begin(1);
+      heading('Period comparison',167);
+      note('Selected   '+range(start,through)+(prior?'      Previous   '+priorName:''),188);
+      const metrics=[['Spending','spending',spendColor],...(incomeOn?[['Income','income',good]]:[])];
+      for(const [i,[name,key,c]] of metrics.entries()){
+        const x=42+i*274,now=amounts[key],before=prior?.[key]||0;
+        text(name,x,219,12,true);
+        right(number(now),x+248,219,150,12,true);bar(x,230,248,now,Math.max(now,before),c);
+        text('Previous',x,255,10,false,grey);
+        right(prior?number(before):'—',x+248,255,150,10,false,grey);bar(x,264,248,before,Math.max(now,before),'#9aadc4');
+      }
+      divider(296);heading('Spending changes',327);
+      const old=new Map(prior?.categories.map(row=>[row.id,row.amount])||[]);
+      const all=new Map(categories.map(c=>[c.id,c]));
+      for(const c of prior?.categories||[])if(c.amount&&!all.has(c.id))all.set(c.id,{...c,amount:0});
+      const compared=Array.from(all.values()).map(c=>({...c,previous:old.get(c.id)||0}));
+      const list=compared.slice(0,8),rest=compared.slice(8);
+      if(rest.length)list.push({name:'Other categories ('+rest.length+')',amount:total(rest),previous:rest.reduce((n,r)=>n+r.previous,0),color:grey});
+      table(['Category','Previous','Selected','Change'],list.map(r=>({tint:r.color,cells:[r.name,prior?number(r.previous):'—',number(r.amount),prior?change(r.amount-r.previous):'—']})),359);
+      text(comparison,42,696,11,true);
+      if(single&&through!==end)note('This month is in progress. The comparison uses the same elapsed days where available.',717);
+      begin(2);
+      const limits=budgets?.rows.filter(row=>row.amount||row.limit)||categories;
+      summary('Spending',number(spending),42,175);
+      summary('Budget',limit?number(limit):'—',224,175);
+      summary('Left',limit?number(limit-spending):'—',406,175,limit&&spending>limit?spendColor:ink);
+      if(limit)bar(42,222,528,spending,limit,spending>limit?spendColor:blue);
+      heading(budgets?'By category':'Spending share',269);
+      const top=limits.slice(0,10),others=limits.slice(10);
+      if(others.length)top.push({name:'Other categories ('+others.length+')',amount:total(others),color:grey});
+      table(budgets?['Category','Budget','Spent','Left']:['Category','Spent','Share'],top.map(r=>({
+        tint:r.color,cells:budgets?[r.name,r.limit?number(r.limit):'—',number(r.amount),r.limit?number(r.limit-r.amount):'—']:
+          [r.name,number(r.amount),(100*r.amount/(spending||1)).toFixed(1)+'%']
+      })),298,budgets?undefined:[285,427,570]);
+      note(budgets?'Monthly and category budgets are independent. A dash means no limit or a combined row.':
+        'Enable budgets in Preferences to compare spending with a monthly limit.',686);
+      if(budgets)note('Includes full limits for months in this range. Negative balances are over budget.',705);
+      begin(3);
+      heading('Recorded in the selected period',172);
+      summary('Subscription payments',number(renewals),42,205);
+      summary('Debt paid back',number(amounts.paid),224,205);
+      if(incomeOn)summary('Debt received',number(amounts.received),406,205);
+      divider(255);
+      heading('Current balances',287);
+      summary('I owe',number(amounts.outstanding),42,315);
+      summary('Owed to me',number(amounts.receivable),224,315);
+      summary('Active subscriptions',ledger.subscriptions.filter(s=>!s.paused&&s.nextDue).length,406,315);
+      divider(367);heading('Upcoming commitments',400);note(range(today,horizon)+' · As of the preparation date',420);
+      table(['Name','Due','Type','Amount'],due.slice(0,7).map(r=>({cells:[r.name,date(r.when),r.kind,number(r.amount)]})),451,[220,335,456,570],29);
+      if(due.length>7)note('Showing the first 7 of '+due.length+' commitments.',687);
+      note('Includes scheduled renewals and each debt’s next installment in the coming 30 days.',708);
+    }
     begin(0);
-    let angle=30;
-    const slices=categories.length?categories:[{amount:1,color:rule}];
-    for(const cat of slices){
-      const size=300*cat.amount/(spending||1),gap=Math.min(.8,size*.06);
-      if(size>.001)page.drawSvgPath(band(angle+gap,angle+size-gap),{x:37,y:650,scale:.81,color:color(cat.color)});
-      angle+=size;
-    }
-    text('Total spent',158.5,249,10,false,grey,130,'center');
-    text(number(spending),158.5,275,19,true,ink,142,'center');
-    text(ledger.currency,158.5,293,10,true,grey,100,'center');
-    text('Contents',319,171,16,true);
-    contents.forEach(({label,number},i)=>{
-      const y=204+i*38;
-      dot(325,y-4,[good,blue,'#9250d6',grey][i]);
-      text(label,338,y,11,true,ink,195);
-      right(number,566,y,24,11,true,blue);rect(319,y+12,251,.8,rule);
-    });
-    divider(390);
-    summary('Spending',number(spending),42,420);
-    if(incomeOn){
-      summary('Income',number(income),224,420);
-      summary('Remaining',number(income-spending),406,420,income-spending<0?spendColor:good);
-    }else summary('Categories',categories.length,310,420);
-    divider(476);heading('Key findings',508);
-    const lead=categories[0];
-    if(lead){
-      dot(47,537,lead.color);
-      text(lead.name,59,541,12,true,ink,218);
-      right((100*lead.amount/spending).toFixed(1)+'% of spending',570,541,242,12,true);
-      note(money(lead.amount)+' in the largest spending category.',560);
-    }else note('No spending was recorded for this period.',544);
-    const delta=spending-(prior?.spending||0);
-    const comparison=!prior?'No earlier records to compare.':!delta?'Spending was unchanged.':
-      money(Math.abs(delta))+(delta>0?' more':' less')+' spent than in the previous period.';
-    text(comparison,42,595,12,true);
-    if(prior)note('Compared with '+priorName+'.',614);
-    text(limit?money(Math.abs(limit-spending))+(spending>limit?' above budget':' left in the budget'):
-      'Recorded payments only',42,650,12,true);
-    note('Upcoming payments are listed separately on page 4.',669);
-    note(details&&entries.length?'Includes individual transactions. Share this report privately.':'Individual transactions and attachments are excluded.',721);
-    begin(1);
-    heading('Period comparison',167);
-    note('Selected   '+range(start,through)+(prior?'      Previous   '+priorName:''),188);
-    const metrics=[['Spending','spending',spendColor],...(incomeOn?[['Income','income',good]]:[])];
-    for(const [i,[name,key,c]] of metrics.entries()){
-      const x=42+i*274,now=amounts[key],before=prior?.[key]||0;
-      text(name,x,219,12,true);
-      right(number(now),x+248,219,150,12,true);bar(x,230,248,now,Math.max(now,before),c);
-      text('Previous',x,255,10,false,grey);
-      right(prior?number(before):'—',x+248,255,150,10,false,grey);bar(x,264,248,before,Math.max(now,before),'#9aadc4');
-    }
-    divider(296);heading('Spending changes',327);
-    const old=new Map(prior?.categories.map(row=>[row.id,row.amount])||[]);
-    const all=new Map(categories.map(c=>[c.id,c]));
-    for(const c of prior?.categories||[])if(c.amount&&!all.has(c.id))all.set(c.id,{...c,amount:0});
-    const compared=Array.from(all.values()).map(c=>({...c,previous:old.get(c.id)||0}));
-    const list=compared.slice(0,8),rest=compared.slice(8);
-    if(rest.length)list.push({name:'Other categories ('+rest.length+')',amount:total(rest),previous:rest.reduce((n,r)=>n+r.previous,0),color:grey});
-    table(['Category','Previous','Selected','Change'],list.map(r=>({tint:r.color,cells:[r.name,prior?number(r.previous):'—',number(r.amount),prior?change(r.amount-r.previous):'—']})),359);
-    text(comparison,42,696,11,true);
-    if(single&&through!==end)note('This month is in progress. The comparison uses the same elapsed days where available.',717);
-    begin(2);
-    const limits=budgets?.rows.filter(row=>row.amount||row.limit)||categories;
-    summary('Spending',number(spending),42,175);
-    summary('Budget',limit?number(limit):'—',224,175);
-    summary('Left',limit?number(limit-spending):'—',406,175,limit&&spending>limit?spendColor:ink);
-    if(limit)bar(42,222,528,spending,limit,spending>limit?spendColor:blue);
-    heading(budgets?'By category':'Spending share',269);
-    const top=limits.slice(0,10),others=limits.slice(10);
-    if(others.length)top.push({name:'Other categories ('+others.length+')',amount:total(others),color:grey});
-    table(budgets?['Category','Budget','Spent','Left']:['Category','Spent','Share'],top.map(r=>({
-      tint:r.color,cells:budgets?[r.name,r.limit?number(r.limit):'—',number(r.amount),r.limit?number(r.limit-r.amount):'—']:
-        [r.name,number(r.amount),(100*r.amount/(spending||1)).toFixed(1)+'%']
-    })),298,budgets?undefined:[285,427,570]);
-    note(budgets?'Monthly and category budgets are independent. A dash means no limit or a combined row.':
-      'Enable budgets in Preferences to compare spending with a monthly limit.',686);
-    if(budgets)note('Includes full limits for months in this range. Negative balances are over budget.',705);
-    begin(3);
-    heading('Recorded in the selected period',172);
-    summary('Subscription payments',number(renewals),42,205);
-    summary('Debt paid back',number(amounts.paid),224,205);
-    if(incomeOn)summary('Debt received',number(amounts.received),406,205);
-    divider(255);
-    heading('Current balances',287);
-    summary('I owe',number(amounts.outstanding),42,315);
-    summary('Owed to me',number(amounts.receivable),224,315);
-    summary('Active subscriptions',ledger.subscriptions.filter(s=>!s.paused&&s.nextDue).length,406,315);
-    divider(367);heading('Upcoming commitments',400);note(range(today,horizon)+' · As of the preparation date',420);
-    table(['Name','Due','Type','Amount'],due.slice(0,7).map(r=>({cells:[r.name,date(r.when),r.kind,number(r.amount)]})),451,[220,335,456,570],29);
-    if(due.length>7)note('Showing the first 7 of '+due.length+' commitments.',687);
-    note('Includes scheduled renewals and each debt’s next installment in the coming 30 days.',708);
+    if(scope)filteredSummary();
+    else fullSummary();
     for(let i=0;i<entries.length;i+=pageSize){
-      begin(4+i/pageSize);
+      begin(basePages+i/pageSize);
       const batch=entries.slice(i,i+pageSize);
       table(['Date','Category','Type','Amount'],batch.map(t=>{
         const c=namesById.get(t.categoryId);
-        const label=t.debtId&&t.type==='income'?'Debt received':c?.name||(t.type==='income'?'Income':'Other');
+        const label=t.debtId&&t.type==='income'?'Repaid me':c?.name||(t.type==='income'?'Income':'Other');
         return {tint:c&&store.categoryStyle(c).color,cells:[date(t.date),label,t.type==='income'?'Income':'Expense',number(t.amount)]};
       }),161,[139,344,432,570],25);
       if(i%220===0)await new Promise(resolve=>setTimeout(resolve,0));
@@ -247,6 +273,6 @@
       Border:[0,0,0],Contents:PDFString.of(label),Dest:[pdfPages[number-1].ref,PDFName.of('Fit')]
     })));
     pdfPages[0].node.set(PDFName.of('Annots'),doc.context.obj(links));
-    return {name:`centlet-${start}-${end}.pdf`,source:new Blob([await doc.save()],{type:'application/pdf'}),labels,contents};
+    return {name:`centlet-${scope?'filtered-':''}${start}-${end}.pdf`,source:new Blob([await doc.save()],{type:'application/pdf'}),labels,contents};
   };
 })();

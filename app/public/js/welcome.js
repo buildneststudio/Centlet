@@ -62,7 +62,7 @@
         <section class="panel gate-panel">
           <div class="gate-tabs" role="group" aria-label="Account access">
             <button type="button" data-go="login">Sign in</button>
-            <button type="button" data-go="signup">Sign up</button>
+            <button type="button" data-go="signup">${c.icon('lock')}Sign up</button>
           </div>
           <div class="gate-step"></div>
         </section>
@@ -209,7 +209,7 @@
     });
 
     return {
-      update(html,mode){
+      update(html,mode,allowSignups){
         const setup=mode==='setup';
         const first=!step.firstElementChild;
         const before=panel.getBoundingClientRect().height;
@@ -217,6 +217,10 @@
         entrance?.cancel();
         shell.classList.toggle('is-setup',setup);
         tabs.hidden=mode!=='login'&&mode!=='signup';
+        const signup=tabs.querySelector('[data-go=signup]');
+        signup.setAttribute('aria-disabled',String(!allowSignups));
+        if(!allowSignups&&mode==='login')signup.setAttribute('aria-describedby','signup-closed');
+        else signup.removeAttribute('aria-describedby');
         for(const btn of tabs.children)btn.setAttribute('aria-pressed',String(btn.dataset.go===mode));
         step.innerHTML=html;
         onForm=false;

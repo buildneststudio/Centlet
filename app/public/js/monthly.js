@@ -64,7 +64,7 @@
         });
       });
     }
-    function ring(stats,selected=null){
+    function ring(stats,selected=null,incoming=false){
       let angle=30;
       const arcs=stats.rows.filter(row=>row.amount).map(row=>{
         const span=300*row.amount/stats.spending,gap=Math.min(.8,span*.075);
@@ -76,33 +76,40 @@
       return `<div class="dial month-ring"><svg class="ring" viewBox="0 0 300 300" aria-hidden="true">
         ${arcs||`<path d="${band(30,330)}" fill="var(--track)"/>`}</svg>
         <div class="dial-copy"><span>${selected?'Share':'Total spent'}</span>
-          <strong data-figure="share" style="--digits:${Math.max(8,amount.length)}">${amount}</strong><small>${selected?'of spending':esc(stats.ledger.currency)}</small></div></div>`;
+          <strong data-figure="share" style="--digits:${Math.max(8,amount.length)}">${amount}</strong><small>${selected?(incoming?'of income':'of spending'):esc(stats.ledger.currency)}</small></div></div>`;
     }
-    function categoryDetail(month,id,entries,list,filtered) {
-      const stats=data(month),row=stats.rows.find(r=>r.id===id)||store.spendingCategories(stats.ledger).find(r=>r.id===id)||
-        (id===store.paymentCategory.id?store.paymentCategory:{id,name:'Other',icon:'more'});
-      const {icon:glyph,color}=store.categoryStyle(row);
-      const limit=stats.limits.get(id),spent=row.amount||0;
-      const editable=stats.ledger.budgetEnabled&&store.spendingCategories(stats.ledger).some(c=>c.id===id);
+    function categoryDetail(month,id,entries,list,filtered,incoming=false) {
+      const ledger=state();
+      const groups=incoming?reports.incomeGroups(ledger,reports.cashEntries(ledger,month+'-01',month+'-31')):null;
+      const stats=incoming?{ledger,rows:groups,spending:groups.reduce((n,g)=>n+g.amount,0)}:data(month);
+      const row=stats.rows.find(r=>r.id===id)||store.spendingCategories(ledger).find(r=>r.id===id)||
+        (id===store.paymentCategory.id?store.paymentCategory:id===store.lendingCategory.id?store.lendingCategory:
+          incoming?{id,name:'Income',icon:'income',color:'#119b58'}:{id,name:'Other',icon:'more'});
+      const {icon:glyph,color}=incoming?row:store.categoryStyle(row);
+      const limit=stats.limits?.get(id),spent=row.amount||0;
+      const editable=!incoming&&ledger.budgetEnabled&&store.spendingCategories(ledger).some(c=>c.id===id);
+      const canAdd=id!==store.paymentCategory.id&&id!==store.lendingCategory.id;
       const action=editable?`<button class="text-link" data-budget-id="${esc(id)}" aria-label="${limit?'Edit':'Set'} category budget">
         ${icon(limit?'edit':'plus')}${limit?'Edit budget':'Set budget'}</button>`:'';
       const matches=filtered?' · '+money(entries.reduce((sum,t)=>sum+t.amount,0)):'';
       return `<div class="category-focus" style="--tint:${color}">
-        ${ring(stats,{...row,amount:spent})}
+        ${ring(stats,{...row,amount:spent},incoming)}
         <div class="focus-info"><div class="panel-header"><h1><span class="entry-icon">${icon(glyph)}</span>${esc(row.name)}</h1>${action}</div>
-        <div class="focus-amount" data-figure="spent">${money(spent)} spent</div>
-        <div class="focus-balance">${limit?`${balance(limit-spent)} · ${money(limit)} monthly budget`:`${money(stats.spending)} in total expenses this month`}</div>
+        <div class="focus-amount" data-figure="spent">${money(spent)} ${incoming?'received':'spent'}</div>
+        <div class="focus-balance">${limit?`${balance(limit-spent)} · ${money(limit)} monthly budget`:`${money(stats.spending)} in total ${incoming?'income':'expenses'} this month`}</div>
         ${limit?track(spent,limit,spent>limit?'var(--outgoing)':'var(--tint)'):''}
         ${stats.comparable?`<div class="focus-change">${trend(spent-(row.previous||0))}<span>${difference(stats,{amount:spent,previous:row.previous||0})}</span></div>`:''}
         </div>
-      </div><section class="focus-list"><div class="panel-header"><h2>${filtered?'Matching payments':'Payments'}</h2>
+      </div><section class="focus-list"><div class="panel-header"><h2>${filtered?'Matching payments':incoming?'Money in':'Payments'}</h2>
         <span class="unit">${entries.length.toLocaleString('en-US')} ${entries.length===1?'entry':'entries'}${matches}</span>
-        ${id===store.paymentCategory.id?'':`<button class="text-link" data-action="category-add">${icon('plus')}Add entry</button>`}</div><div class="entry-list">${list}</div></section>`;
+        ${canAdd?`<button class="text-link" data-action="category-add">${icon('plus')}Add entry</button>`:''}</div><div class="entry-list">${list}</div></section>`;
     }
-    function preview(month,page=1,start=month+'-01',end=store.addDays(store.addMonths(month+'-01',1),-1)){
+    function preview(month,page=1,start=month+'-01',end=store.addDays(store.addMonths(month+'-01',1),-1),scope=null){
       const {ledger,today}=data(month);
-      window.CentletViewer({icon,report:true,initial:page,load:(_,details)=>
-        window.CentletPDF({ledger,start,end,today,details,number,band})});
+      const period=start.endsWith('-01')&&end===store.addDays(store.addMonths(start,1),-1)?title(start):
+        label(start,{day:'numeric',month:'short',year:'numeric'})+' – '+label(end,{day:'numeric',month:'short',year:'numeric'});
+      window.CentletReportReader({icon,initial:page,period,scope,load:details=>
+        window.CentletPDF({ledger,start,end,today,details,number,band,scope})});
     }
     return {insight,compare,categoryDetail,preview};
   };

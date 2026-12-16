@@ -3,8 +3,10 @@ const {fail,seal,open,mac,testMail,emailAvailable,serverTelegram,limit}=require(
 const logs=require('./logs');
 const audit=require('./audit');
 const objects=require('./attachments');
+const matchesReceipt=require('./receipt-format');
 const {configurePin}=require('./auth');
 const {codes:currencies,conversion}=require('../public/js/currencies');
+const warranty=require('../public/js/warranty-data');
 const kinds=['categories','transactions','subscriptions','debts','budgets'];
 const validId=v=>typeof v==='string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(v) && !['__proto__','constructor','prototype'].includes(v);
 const uuid=v=>typeof v==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
@@ -40,6 +42,11 @@ function validate(s,files=new Map(),batch=false,budgetKeys=new Set()){
     const ids=new Set();
     for(const r of s[k]){
       check(validId(r?.id)&&!ids.has(r.id));
+      if(r.postedAt!==undefined)check(Number.isSafeInteger(r.postedAt)&&r.postedAt>=0);
+      if(r.warranty!==undefined)check(k==='transactions'?warranty.valid(r):
+        k==='debts'&&r.direction==='owe'&&warranty.valid(warranty.debtPurchase(r)));
+      if(r.recordLending!==undefined)check(k==='debts'&&r.direction==='owed'&&
+        typeof r.recordLending==='boolean'&&(!r.recordLending||date(r.startDate)));
       ids.add(r.id);
       if(k==='budgets'){
         check((r.categoryId===''||validId(r.categoryId))&&['once','monthly'].includes(r.scope)
@@ -54,15 +61,18 @@ function validate(s,files=new Map(),batch=false,budgetKeys=new Set()){
       if(k==='categories'){check(str(r.color,7)&&/^#[0-9a-f]{6}$/i.test(r.color)&&validId(r.icon));continue;}
       attachments(r);
       if(k==='transactions'){
+        // Only the read-only cash projection can create a link to a debt.
+        check(r.purchase===undefined&&r.debtId===undefined&&r.activityType===undefined);
         check(['income','expense'].includes(r.type)&&date(r.date)&&amount(r.amount)&&text(r.description??'',10000,true));
+        if(r.title!==undefined)check(text(r.title,120));
         check(optionalId(r.subscriptionId)&&optionalId(r.occurrence));
         check((r.automatic===undefined||typeof r.automatic==='boolean')&&(r.confirmed===undefined||typeof r.confirmed==='boolean'));
       }
-      if(k==='subscriptions'||k==='transactions')check(optionalId(r.categoryId));
+      check(optionalId(r.categoryId));
       if(k==='transactions')continue;
-      check(['weekly','monthly','quarterly','yearly','once'].includes(r.frequency)&&(r.nextDue==null||r.nextDue===''||date(r.nextDue)));
+      check((['weekly','monthly','quarterly','yearly','once'].includes(r.frequency)||(k==='subscriptions'&&r.frequency==='lifetime'))&&(r.nextDue==null||r.nextDue===''||date(r.nextDue)));
       if(k==='subscriptions'){
-        check(amount(r.amount)&&typeof r.paused==='boolean'&&typeof r.automatic==='boolean'&&(r.nextDue||r.frequency==='once'));
+        check(amount(r.amount)&&typeof r.paused==='boolean'&&typeof r.automatic==='boolean'&&(r.nextDue||r.frequency==='once'||r.frequency==='lifetime'));
         if(r.anchorDay)check(Number.isInteger(r.anchorDay)&&r.anchorDay>=1&&r.anchorDay<=31);
       }else{
         check(amount(r.original)&&(r.installment===0||amount(r.installment))&&['owe','owed'].includes(r.direction)&&Array.isArray(r.payments)&&!r.archivedPaid);
@@ -70,6 +80,8 @@ function validate(s,files=new Map(),batch=false,budgetKeys=new Set()){
         if(r.schedule)check(date(r.schedule.date)&&Number.isSafeInteger(r.schedule.paid));
         let paid=0;
         for(const p of r.payments){
+          if(p?.postedAt!==undefined)check(Number.isSafeInteger(p.postedAt)&&p.postedAt>=0);
+          check(p?.warranty===undefined&&p?.recordLending===undefined);
           check(validId(p?.id)&&amount(p.amount)&&date(p.date)&&(!r.startDate||p.date>=r.startDate));attachments(p);paid+=p.amount;
         }
         check(paid<=r.original);
@@ -78,35 +90,117 @@ function validate(s,files=new Map(),batch=false,budgetKeys=new Set()){
   }
   return files;
 }
-// One marker per record, outside its financial body. A different due date
+// A financed purchase can have both a payment and a warranty reminder. A different due date
 // starts unread. Only the authenticated state response includes read status.
 const readMarker=(tag,day)=>mac('reminder:'+tag+':'+day);
+const reminderDate=(kind,r)=>kind==='transactions'||kind==='debt-warranty'?(r.warranty?.lead?r.warranty.expiry:null):r.nextDue;
+// Index only opted-in dates with an account-specific keyed digest. The worker
+// need not decrypt an entire transaction history every time it checks for mail.
+const warrantyKey=(id,date)=>date?mac('warranty:'+id+':'+date):null;
+const warrantyDue=(id,record)=>warrantyKey(id,warranty.notifyOn(record.warranty));
+async function expiringWarranties(q,id,today){
+  const rows=await q(`SELECT kind,id,body FROM records WHERE user_id=$1 AND kind IN ('transactions','debts') AND warranty_due=$2`,[id,warrantyKey(id,today)]);
+  return rows.map(r=>open(id+':'+r.kind+':'+r.id,r.body).warranty)
+    .filter(w=>warranty.notifyOn(w)===today).sort((a,b)=>a.expiry.localeCompare(b.expiry));
+}
+// A warranty may be saved after today's payment digest or during downtime.
+// Only look back as far as the longest possible lead, and stop at expiry.
+async function pendingWarranties(q,id,today,email,telegram){
+  const last=Math.max(...warranty.reminders.map(([days])=>days));
+  const keys=Array.from({length:last+1},(_,i)=>warrantyKey(id,new Date(Date.parse(today)-i*86400000).toISOString().slice(0,10)));
+  const rows=await q(`SELECT kind,id,body,warranty_due,
+    warranty_email_sent IS DISTINCT FROM warranty_due AS email,
+    warranty_tg_sent IS DISTINCT FROM warranty_due AS telegram
+    FROM records WHERE user_id=$1 AND kind IN ('transactions','debts') AND warranty_due=ANY($2::text[])
+    AND (($3 AND warranty_email_sent IS DISTINCT FROM warranty_due) OR ($4 AND warranty_tg_sent IS DISTINCT FROM warranty_due))`,
+    [id,keys,!!email,!!telegram]);
+  return rows.map(({body,...row})=>({...row,item:open(id+':'+row.kind+':'+row.id,body).warranty}))
+    .filter(({item})=>item?.lead&&item.expiry>=today&&warranty.notifyOn(item)<=today)
+    .sort((a,b)=>a.item.expiry.localeCompare(b.item.expiry));
+}
 async function readRecords(q,id,settings,filter=kinds,read){
   const s={...settings};
   for(const k of filter)s[k]=[];
-  for(const r of await q('SELECT kind,id,body,reminder_read FROM records WHERE user_id=$1 AND kind=ANY($2) ORDER BY position',[id,filter])){
+  for(const r of await q('SELECT kind,id,body,reminder_read,warranty_read FROM records WHERE user_id=$1 AND kind=ANY($2) ORDER BY position',[id,filter])){
     const tag=id+':'+r.kind+':'+r.id,record=open(tag,r.body);
     s[r.kind].push(record);
-    if(read&&r.reminder_read&&record.nextDue&&r.reminder_read===readMarker(tag,record.nextDue))
-      read.push({kind:r.kind,id:r.id,date:record.nextDue});
+    if(read&&r.reminder_read){
+      const day=reminderDate(r.kind,record);
+      if(day&&r.reminder_read===readMarker(tag,day))read.push({kind:r.kind,id:r.id,date:day});
+    }
+    if(read&&r.kind==='debts'&&r.warranty_read){
+      const day=reminderDate('debt-warranty',record);
+      if(day&&r.warranty_read===readMarker(tag,day))read.push({kind:'debt-warranty',id:r.id,date:day});
+    }
   }
   return s;
 }
-async function save(q,id,b){
-  const s=b.ledger,settings=preferences(s),refs=validate(s);
-  const [updated]=await q('UPDATE preferences SET settings=$2,rev=rev+1 WHERE user_id=$1 AND rev=$3 RETURNING rev',[id,settings,b.rev]);
-  if(!updated)fail('A newer version is available. Reload before editing.',409);
-  check(Array.isArray(b.files));
-  for(const file of b.files){
-    check(uuid(file?.key)&&refs.has(file.key)&&str(file.bytes,13981016));
+async function upload(q,id,files,refs){
+  check(Array.isArray(files)&&files.length<=refs.size);
+  const added=new Set();
+  for(const file of files){
+    check(uuid(file?.key)&&refs.has(file.key)&&!added.has(file.key)&&str(file.bytes,13981016));
+    added.add(file.key);
     const raw=Buffer.from(file.bytes,'base64');
     check(raw.length>0&&raw.length<=10485760&&raw.toString('base64')===file.bytes);
+    if(!matchesReceipt(raw,refs.get(file.key)))fail('An attachment is damaged or its format does not match its type. Choose another image or PDF.');
     const stored=await objects.store(id,file.key,raw,q).catch(error=>{
       logs.record('attachment_upload','error',{error,outcome:'failed'});throw error;
     });
     await q('INSERT INTO files(user_id,id,mime,locator,wrapped_key) VALUES($1,$2,$3,$4,$5)',[id,file.key,refs.get(file.key),stored.locator,stored.wrapped_key]);
   }
-  if(b.files.length)logs.after(q,'attachment_upload',{count:b.files.length});
+  if(files.length)logs.after(q,'attachment_upload',{count:files.length});
+}
+
+// A one-row write uses the same account revision, validation, file storage,
+// encryption and audit trigger as a full save. Retained receipts must already
+// belong to this entry. Other entries and their files are never replaced.
+async function saveTransaction(q,id,b){
+  const edit=b.transaction;
+  check(!b.ledger&&validId(edit?.id)&&typeof edit.create==='boolean'&&Array.isArray(b.files));
+  const {id:key,record,create}=edit;
+  check((record===null&&!create)||record?.id===key);
+  const refs=validate({categories:[],transactions:record?[record]:[],subscriptions:[],debts:[]},new Map(),true);
+  const [updated]=await q('UPDATE preferences SET rev=rev+1 WHERE user_id=$1 AND rev=$2 RETURNING rev',[id,b.rev]);
+  if(!updated)fail('A newer version is available. Reload before editing.',409);
+  const [row]=await q("SELECT body,position FROM records WHERE user_id=$1 AND kind='transactions' AND id=$2",[id,key]);
+  check(create?!row:!!row);
+  const tag=id+':transactions:'+key;
+  const previous=row?open(tag,row.body):null;
+  const removed=[];
+  for(const file of previous?.attachments||[]){
+    if(refs.has(file.key)){
+      check(refs.get(file.key)===file.type);
+      refs.delete(file.key);
+    }else removed.push(file.key);
+  }
+  check(refs.size===b.files.length);
+  await upload(q,id,b.files,refs);
+  if(removed.length){
+    await q('DELETE FROM files WHERE user_id=$1 AND id=ANY($2::uuid[])',[id,removed]);
+    logs.after(q,'attachment_delete',{count:removed.length});
+  }
+  if(record){
+    let position=row?.position;
+    if(create){
+      const [stats]=await q("SELECT count(*) AS count,coalesce(max(position),-1)+1 AS pos FROM records WHERE user_id=$1 AND kind='transactions'",[id]);
+      check(stats.count<500000);
+      position=stats.pos;
+    }
+    await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due)
+      VALUES($1,'transactions',$2,$3,$4,$5,$6,$7)
+      ON CONFLICT(user_id,kind,id) DO UPDATE SET body=excluded.body,fingerprint=excluded.fingerprint,
+        audit_state=excluded.audit_state,warranty_due=excluded.warranty_due`,
+      [id,key,position,seal(tag,record),mac(id+':'+JSON.stringify(record)),audit.snapshot(id,'transactions',record),warrantyDue(id,record)]);
+  }else await q("DELETE FROM records WHERE user_id=$1 AND kind='transactions' AND id=$2",[id,key]);
+  logs.after(q,'ledger_saved');
+  return {rev:updated.rev};
+}
+async function save(q,id,b){
+  const s=b.ledger,settings=preferences(s),refs=validate(s);
+  const [updated]=await q('UPDATE preferences SET settings=$2,rev=rev+1 WHERE user_id=$1 AND rev=$3 RETURNING rev',[id,settings,b.rev]);
+  if(!updated)fail('A newer version is available. Reload before editing.',409);
+  await upload(q,id,b.files,refs);
   const removed=await q('DELETE FROM files WHERE user_id=$1 AND NOT(id=ANY($2::uuid[])) RETURNING 1',[id,[...refs.keys()]]);
   if(removed.length)logs.after(q,'attachment_delete',{count:removed.length});
   const actual=await q('SELECT id,mime FROM files WHERE user_id=$1',[id]);
@@ -115,8 +209,12 @@ async function save(q,id,b){
   const old=new Map(existing.map(r=>[r.kind+':'+r.id,r])),changed=[],automatic=[];
   let renewals=0,recurring=0,loans=0;
   for(const k of kinds){
-    s[k].forEach((record,position)=>{
+    let last=-1;
+    s[k].forEach(record=>{
       const key=k+':'+record.id,prev=old.get(key),fingerprint=mac(id+':'+JSON.stringify(record));
+      // Preserve holes left by deletions. Only a real reorder needs new positions.
+      const position=prev?.position>last?prev.position:last+1;
+      last=position;
       old.delete(key);
       if(prev?.fingerprint!==fingerprint){
         if(k==='debts')loans++;
@@ -127,7 +225,8 @@ async function save(q,id,b){
       }
       if(prev?.fingerprint!==fingerprint||prev.position!==position){
         const scheduled=k==='transactions'&&!prev&&record.subscriptionId&&record.automatic&&record.occurrence;
-        (scheduled?automatic:changed).push({kind:k,id:record.id,position,fingerprint,body:seal(id+':'+key,record),audit_state:audit.snapshot(id,k,record)});
+        (scheduled?automatic:changed).push({kind:k,id:record.id,position,fingerprint,body:seal(id+':'+key,record),
+          audit_state:audit.snapshot(id,k,record),warranty_due:warrantyDue(id,record)});
       }
     });
   }
@@ -141,11 +240,11 @@ async function save(q,id,b){
     if(!rows.length)continue;
     if(rows===automatic)await audit.source(q,'recurring');
     for(let i=0;i<rows.length;i+=512){
-      await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state)
+      await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due)
         SELECT $1,r.* FROM jsonb_to_recordset($2)
-        AS r(kind text,id text,position int,body text,fingerprint text,audit_state text)
+        AS r(kind text,id text,position int,body text,fingerprint text,audit_state text,warranty_due text)
         ON CONFLICT(user_id,kind,id) DO UPDATE SET position=excluded.position,body=excluded.body,
-          fingerprint=excluded.fingerprint,audit_state=excluded.audit_state`,[id,JSON.stringify(rows.slice(i,i+512))]);
+          fingerprint=excluded.fingerprint,audit_state=excluded.audit_state,warranty_due=excluded.warranty_due`,[id,JSON.stringify(rows.slice(i,i+512))]);
     }
   }
   return {rev:updated.rev};
@@ -236,12 +335,13 @@ async function account(q,ctx,u,s,action,b){
   if(!u.ready)fail('Finish setting up your account.');
   if(action==='reminder-read'){
     const {kind,id:key,date:day,read}=b;
-    check(['subscriptions','debts'].includes(kind)&&validId(key)&&date(day)&&typeof read==='boolean');
-    const tag=id+':'+kind+':'+key;
-    const [row]=await q('SELECT body FROM records WHERE user_id=$1 AND kind=$2 AND id=$3 FOR UPDATE',[id,kind,key]);
-    if(!row||open(tag,row.body).nextDue!==day)fail('This reminder changed. Reload Centlet to see the latest due date.',409);
-    await q('UPDATE records SET reminder_read=$4 WHERE user_id=$1 AND kind=$2 AND id=$3',
-      [id,kind,key,read?readMarker(tag,day):null]);
+    check(['subscriptions','debts','transactions','debt-warranty'].includes(kind)&&validId(key)&&date(day)&&typeof read==='boolean');
+    const coverage=kind==='debt-warranty',owner=coverage?'debts':kind;
+    const tag=id+':'+owner+':'+key;
+    const [row]=await q('SELECT body FROM records WHERE user_id=$1 AND kind=$2 AND id=$3 FOR UPDATE',[id,owner,key]);
+    if(!row||reminderDate(kind,open(tag,row.body))!==day)fail('This reminder changed. Reload Centlet to see the latest due date.',409);
+    await q(`UPDATE records SET ${coverage?'warranty_read':'reminder_read'}=$4 WHERE user_id=$1 AND kind=$2 AND id=$3`,
+      [id,owner,key,read?readMarker(tag,day):null]);
     return {read};
   }
   if(action==='messages'){
@@ -253,6 +353,7 @@ async function account(q,ctx,u,s,action,b){
   if(action.startsWith('copy-'))return require('./copies').action(q,ctx,id,p,action,b);
   if(action==='currency')return changeCurrency(q,id,p,b);
   if(action==='save'){
+    if(b.transaction!==undefined)return saveTransaction(q,id,b);
     // Allow clients opened before this release to save until an account
     // actually uses budgets. Never let an incomplete ledger erase rules.
     if(b.ledger?.budgets===undefined&&(p.settings.budgetEnabled||
@@ -272,4 +373,4 @@ async function account(q,ctx,u,s,action,b){
   }
   fail('Unknown action',404);
 }
-module.exports={account,readRecords,kinds,validate,preferences,reminders};
+module.exports={account,readRecords,kinds,validate,preferences,reminders,warrantyDue,expiringWarranties,pendingWarranties};

@@ -9,6 +9,10 @@ const assert=require('node:assert/strict');
 const http=require('node:http');
 const OTP=require('otpauth');
 const {pool,mailConfig,smtpConfigured,open,scope,transaction}=require('./server/db');
+const dueWarranties=(id,day)=>transaction(async q=>{
+  await scope(q,id);
+  return require('./server/ledger').expiringWarranties(q,id,day);
+});
 const site=process.env.SITE;
 if(site!=='http://localhost:4195'||process.env.CENTLET_LISTEN_PORT!=='4195'||mailConfig().mode!=='test')throw Error('Use an isolated test stack');
 const email=randomBytes(12).toString('hex')+'@example.test';
@@ -45,6 +49,20 @@ async function mail(address=email){
 }
 test('Account lifecycle on a disposable local server',async t=>{
   const first=browser(),second=browser();
+  // Run again with --closed after applying CENTLET_ALLOW_SIGNUPS=false.
+  const closed=process.argv.includes('--closed');
+  assert.deepEqual(await first('config'),{test:true,allowSignups:!closed});
+  if(closed){
+    await t.test('Closed registration rejects new accounts and leaves password recovery available',async()=>{
+      const result=await first('signup',{email,allowSignups:true},403);
+      assert.match(result.error,/disabled sign-ups/);
+      const count=await pool.query("SELECT count(*)::int AS n FROM challenges WHERE purpose='signup'");
+      assert.equal(count.rows[0].n,0);
+      assert.deepEqual(await second('reset',{email}),{accepted:true});
+      assert.ok((await first('state')).guest);
+    });
+    return;
+  }
   let id,ledger,code,recovery;
   const legacy=async()=>{
     const salt=randomBytes(32).toString('hex');
@@ -236,8 +254,34 @@ test('Account lifecycle on a disposable local server',async t=>{
     for(const invalid of [{month:'2026-13'},{amount:-1},{amount:300.5},{scope:'day'},{id:'duplicate'}]){
       await first('save',{rev:2,files:[],ledger:{...ledger,budgets:[budget,{...budget,...invalid}]}},400);
     }
+    const warranty={name:'Coffee machine',seller:'Appliances',months:12,expiry:'2027-01-01',lead:7,
+      claim:{filed:'2026-03-04',status:'Repaired',reference:'A-102',note:'Heating element'}};
+    for(const bad of [{lead:10},{months:3},{claim:{...warranty.claim,status:'Invalid'}}]){
+      const item={...transactions[0],warranty:{...warranty,...bad}};
+      await first('save',{rev:2,files:[],ledger:{...ledger,transactions:[item]}},400);
+    }
+    for(const title of ['a'.repeat(121),'line\nbreak']){
+      await first('save',{rev:2,files:[],ledger:{...ledger,transactions:[{...transactions[0],title}]}},400);
+    }
+    transactions[0].title='Coffee machine';
+    transactions[0].description='Kitchen purchase';
+    transactions[0].warranty=warranty;
+    const watch={...warranty,name:'Watch',months:12,expiry:'2026-12-20'};
+    for(const field of [{purchase:{}},{debtId:'loan'},{activityType:'lending'}]){
+      await first('save',{rev:2,files:[],ledger:{...ledger,transactions:[{...transactions[0],...field}]}},400);
+    }
+    for(const invalid of [{direction:'owed',warranty:watch},{recordLending:true},{direction:'owed',recordLending:'yes'},
+      {direction:'owed',recordLending:true,startDate:undefined},{warranty:{...watch,months:6}},
+      {payments:[{...debts[0].payments[0],warranty:watch}]}]){
+      await first('save',{rev:2,files:[],ledger:{...ledger,debts:[{...debts[0],...invalid}]}},400);
+    }
+    debts[0].warranty=watch;
+    debts[0].categoryId=ledger.categories[0].id;
     const data={...ledger,transactions,subscriptions,debts,budgetEnabled:true,budgets};
     const {rev}=await first('save',{ledger:data,rev:2,files:[]});
+    assert.deepEqual(await dueWarranties(id,'2026-12-25'),[warranty]);
+    assert.deepEqual(await dueWarranties(id,'2026-12-13'),[watch]);
+    assert.deepEqual(await dueWarranties(id,'2026-12-26'),[]);
     const request={from:'USD',to:'SAR',mode:'convert',rate:'3.75',rev};
     await first('currency',{...request,rate:'0'},400);
     await first('currency',{...request,rate:'0.1'},400);
@@ -256,6 +300,9 @@ test('Account lifecycle on a disposable local server',async t=>{
     assert.ok(after.ledger.transactions.every((r,i)=>r.amount===(i===count-1?4:37500)));
     assert.equal(after.ledger.budgetEnabled,true);
     assert.deepEqual(after.ledger.budgets.map(b=>b.amount),[450000,3375]);
+    assert.equal(after.ledger.transactions[0].title,'Coffee machine');
+    assert.equal(after.ledger.transactions[0].description,'Kitchen purchase');
+    assert.equal(after.ledger.debts[0].categoryId,debts[0].categoryId);
     assert.equal(after.ledger.debts[0].original,37500);
     assert.equal(after.ledger.debts[0].startDate,'2025-12-20');
     assert.equal(after.ledger.debts[0].installment,3750);
@@ -276,7 +323,19 @@ test('Account lifecycle on a disposable local server',async t=>{
     await first('reminder-read',{...sub,read:true});
     await first('reminder-read',{...debt,read:true});
     const state=await first('state');
-    assert.equal(state.readReminders.length,2);
+    // The client looks these up by kind and ID. Records of different kinds
+    // can have the same position, so a database read can return either first.
+    assert.deepEqual(new Set(state.readReminders),new Set([sub,debt]));
+    const watch={id:'loan',kind:'debt-warranty',date:'2026-12-20'};
+    await first('reminder-read',{...watch,read:true});
+    assert.deepEqual(new Set((await first('state')).readReminders),new Set([sub,debt,watch]));
+    await first('reminder-read',{...watch,read:false});
+    assert.deepEqual(new Set((await first('state')).readReminders),new Set([sub,debt]));
+    const coverage={id:'t0',kind:'transactions',date:'2027-01-01'};
+    await first('reminder-read',{...coverage,read:true});
+    assert.deepEqual(new Set((await first('state')).readReminders),new Set([sub,debt,coverage]));
+    await first('reminder-read',{...coverage,read:false});
+    await first('reminder-read',{...coverage,date:'2027-01-02',read:true},409);
     assert.ok(state.messages.email&&!state.emailAvailable);
     assert.deepEqual(await first('backup'),before);
     await first('reminder-read',{...debt,read:false});
@@ -286,10 +345,112 @@ test('Account lifecycle on a disposable local server',async t=>{
     await first('reminder-read',{...sub,read:true},409);
     assert.deepEqual((await first('state')).readReminders,[]);
   });
+  await t.test('Failed reminders retry only the undelivered channel, without duplicating the digest',async t=>{
+    const {remind}=require('./server/worker');
+    const {seal}=require('./server/db');
+    const telegram=seal('telegram:'+id,{token:'test-only',chat:'123'});
+    const attempts=[];
+    const deliveries=[];
+    // The test token never enters the database. Intercept the transport before
+    // the worker can contact a real chat, even on a networked developer host.
+    t.mock.method(globalThis,'fetch',async(url,options)=>{
+      attempts.push(JSON.parse(options.body));
+      return new Response(null,{status:attempts.length===1?503:200});
+    });
+    const report=t.mock.method(console,'error',()=>{});
+    const run=()=>transaction(async q=>{
+      const query=async(sql,args)=>{
+        if(sql.includes('AT TIME ZONE'))return [{today:'2026-12-25',cutoff:'2026-12-28',hour:9}];
+        const rows=await q(sql,args);
+        if(sql.includes('FROM preferences')&&sql.includes('FOR UPDATE')){
+          rows[0].telegram=telegram;
+          rows[0].messages.telegram=true;
+        }
+        return rows;
+      };
+      await remind(query,{id,email},async(...message)=>deliveries.push(message));
+    });
+    await run();
+    assert.equal(attempts.length,1);
+    assert.equal(deliveries.length,1);
+    await run();
+    await run();
+    assert.equal(attempts.length,2);
+    assert.deepEqual(attempts[0],attempts[1]);
+    assert.equal(attempts[0].chat_id,'123');
+    assert.doesNotMatch(attempts[0].text,/Heating element|A-102/);
+    assert.equal(report.mock.callCount(),1);
+    assert.equal(deliveries.length,1);
+    const [to,subject,text,html]=deliveries[0];
+    assert.equal(to,email);
+    assert.equal(subject,'Centlet reminders');
+    assert.match(text,/payment/);
+    assert.match(html,/Coffee machine/);
+    assert.match(html,/1 Jan 2027/);
+    assert.doesNotMatch(html,/Heating element|A-102/);
+  });
+  await t.test('Single-entry writes preserve other rows, receipts and late reminders',async()=>{
+    const before=await first('backup'),key=require('node:crypto').randomUUID();
+    const bytes='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const file={key,name:'invoice.png',type:'image/png',size:Buffer.from(bytes,'base64').length};
+    const record={id:'late',type:'expense',date:'2026-12-01',amount:12345,postedAt:Date.now(),attachments:[file],
+      warranty:{name:'Late item',seller:'',expiry:'2026-12-31',lead:7,months:0}};
+    const add={rev:before.rev,transaction:{id:record.id,record,create:true},files:[{key,bytes}]};
+    await first('save',{...add,files:[{key,bytes:Buffer.from('invalid image').toString('base64')}]},400);
+    const {rev}=await first('save',add);
+    await first('save',add,409);
+    await first('save',{...add,rev},400);
+    const edit={rev,files:[],transaction:{id:record.id,create:false,record:{...record,amount:23456}}};
+    await first('save',{...edit,transaction:{id:'t1',create:false,record:{...record,id:'t1'}}},400);
+    const changed=await first('save',edit);
+    const saved=await first('backup');
+    assert.deepEqual(saved.ledger.transactions.at(-1),edit.transaction.record);
+    assert.deepEqual(saved.ledger.transactions.slice(0,-1),before.ledger.transactions);
+    const delivered=[];
+    const check=()=>transaction(q=>require('./server/worker').remind((sql,args)=>sql.includes('AT TIME ZONE')?
+      [{today:'2026-12-25',cutoff:'2026-12-28',hour:13}]:q(sql,args),{id,email},async(...m)=>delivered.push(m)));
+    await check();await check();
+    assert.equal(delivered.length,1);
+    assert.equal(delivered[0][1],'Centlet warranty reminder');
+    assert.match(delivered[0][2],/Late item/);
+    assert.doesNotMatch(delivered[0][2],/Coffee machine|overdue/);
+    const removed=await first('save',{rev:changed.rev,transaction:{id:record.id,create:false,record:null},files:[]});
+    await first('file',{rev:removed.rev,key},404);
+    assert.deepEqual((await first('backup')).ledger,before.ledger);
+    if(before.ledger.transactions.length>=10000){
+      // Measure complete local HTTP writes, including the commit. Don't fold
+      // the full-ledger verification or the attachment setup into these times.
+      const timings={add:[],edit:[],delete:[]};
+      let revision=removed.rev;
+      for(let i=0;i<20;i++){
+        const id='benchmark-'+i;
+        const row={id,type:'expense',date:'2026-01-02',amount:421,categoryId:'food',attachments:[]};
+        for(const [action,record] of [['add',row],['edit',{...row,amount:512}],['delete',null]]){
+          const start=performance.now();
+          const result=await first('save',{rev:revision,transaction:{id,create:action==='add',record},files:[]});
+          timings[action].push(performance.now()-start);
+          assert.equal(result.rev,++revision);
+        }
+      }
+      const final=await first('backup');
+      assert.equal(final.rev,revision);
+      assert.deepEqual(final.ledger,before.ledger);
+      for(const [action,samples] of Object.entries(timings)){
+        samples.sort((a,b)=>a-b);
+        const at=p=>samples[Math.ceil(samples.length*p)-1].toFixed(1);
+        console.log('Single-entry',action,'samples',samples.length,'ledger',final.ledger.transactions.length,
+          'p50-ms',at(.5),'p95-ms',at(.95),'max-ms',at(1));
+      }
+    }
+  });
   await t.test('Private ZIPs, host attachments, rollback, ownership and retention',async()=>{
     const state=await first('backup');
-    const key=require('node:crypto').randomUUID(),bytes=randomBytes(2100000).toString('base64');
-    state.ledger.debts[0].payments[0].attachments=[{key,name:'receipt.pdf',type:'application/pdf',size:2100000}];
+    const pdf=await require('pdf-lib').PDFDocument.create();
+    pdf.addPage().drawText('Receipt');
+    await pdf.attach(randomBytes(2100000),'sample.bin');
+    const raw=Buffer.from(await pdf.save());
+    const key=require('node:crypto').randomUUID(),bytes=raw.toString('base64');
+    state.ledger.debts[0].payments[0].attachments=[{key,name:'receipt.pdf',type:'application/pdf',size:raw.length}];
     const {rev}=await first('save',{ledger:state.ledger,rev:state.rev,files:[{key,bytes}]});
     const waitFor=async predicate=>{
       for(let i=0;i<600;i++){
@@ -316,7 +477,7 @@ test('Account lifecycle on a disposable local server',async t=>{
       return require('./server/attachments').filename(id,entry.locator);
     });
     const fs=require('node:fs/promises');
-    assert.equal((await fs.stat(file)).size,2100028);
+    assert.equal((await fs.stat(file)).size,raw.length+28);
     console.log('ZIP generation with queue in ms',Date.now()-start,'records',full.entries,'bytes',full.bytes);
 
     const other=browser(),address='zip'+email;
@@ -338,7 +499,9 @@ test('Account lifecycle on a disposable local server',async t=>{
     await first('copy-restore',{id:full.id,rev:rev-1,confirm:true},409);
     const empty=structuredClone(state.ledger);
     empty.debts[0].payments[0].attachments=[];
+    delete empty.transactions[0].warranty;
     await first('save',{ledger:empty,rev,files:[]});
+    assert.deepEqual(await dueWarranties(id,'2026-12-25'),[]);
     const plain=await archive();
     assert.equal(plain.receipts,0);
     assert.match(file,/\/storage\/uploads\/[0-9a-f-]+\/\d{4}\/\d\d\/[0-9a-f]{2}\/[0-9a-f]{64}\.enc$/);
@@ -351,6 +514,7 @@ test('Account lifecycle on a disposable local server',async t=>{
     console.log('ZIP restore in ms',Date.now()-began);
     const after=await first('backup');
     assert.deepEqual(after.ledger,state.ledger);
+    assert.deepEqual(await dueWarranties(id,'2026-12-25'),[state.ledger.transactions[0].warranty]);
     assert.ok((await first('file',{key})).bytes===bytes);
     const saved=await require('./server/storage').archivePath(id,full.id,false,false);
     assert.equal((await fs.stat(saved)).size,Number(full.bytes)+Math.ceil(Number(full.bytes)/1048576)*28);

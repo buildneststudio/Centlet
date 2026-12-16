@@ -18,11 +18,18 @@ function check(ok){comparisons++;if(!ok){mismatches++;throw Error('comparison');
 const labels=['USD','SAR','EUR','GBP'];
 const fixturesFor=i=>{
   const id=randomUUID(), name='Synthetic '+i, email=series+'-'+i+'@example.test';
-  const ledger={version:1,demo:false,currency:labels[i%4],theme:i%2?'dark':'light',incomeEnabled:true,
+  const ledger={version:1,demo:false,budgetEnabled:false,budgets:[],currency:labels[i%4],theme:i%2?'dark':'light',incomeEnabled:true,
     categories:[{id:'food',name:'Food '+i,color:'#247eca',icon:'coffee'}],transactions:[],subscriptions:[],debts:[]};
   const messages={zone:i%2?'UTC':'Asia/Riyadh',email:false,lead:i%2?3:1,browser:false};
   const fresh=random();
-  return {id,i,email,name,ledger,messages,rev:0,bytes:Buffer.from('receipt-'+series+'-'+i).toString('base64'),
+  // A real 1x1 PNG with a unique text chunk so cross-account mixups remain detectable.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  const text=Buffer.from('tEXtReceipt\0'+series+'-'+i);
+  const chunk=Buffer.alloc(text.length+8);
+  chunk.writeUInt32BE(text.length-4);text.copy(chunk,4);
+  chunk.writeUInt32BE(require('node:zlib').crc32(text),text.length+4);
+  const bytes=Buffer.concat([png.subarray(0,33),chunk,png.subarray(33)]).toString('base64');
+  return {id,i,email,name,ledger,messages,rev:0,bytes,
     ctx:{fresh,sid:mac(fresh),pending:mac(random()),account:id,cookie:()=>{}}};
 };
 for(let i=0;i<total;i++)fixtures.push(fixturesFor(i));
@@ -81,6 +88,8 @@ async function steadyLoad(){
   const {secretHash,withCapacity}=require('./server/credentials');
   const {setTimeout:pause}=require('node:timers/promises');
   const peak=process.env.QA_PEAK==='yes';
+  const single=process.env.QA_SINGLE_EDIT==='yes';
+  console.log('Edit request:',single?'single transaction':'full ledger');
   const seconds=peak?25:30,signins=peak?40:20,edits=peak?40:30,tabs=peak?1000:500;
   const people=fixtures.slice(0,signins*seconds);
   await wave('credential-setup',a=>withCapacity('finish',async()=>{
@@ -99,8 +108,15 @@ async function steadyLoad(){
   }
   async function edit(i){
     const a=fixtures[i];
-    a.ledger.transactions[0].description='Live update '+i;
-    await save(a);
+    const record=a.ledger.transactions[0];
+    record.description='Live update '+i;
+    if(single){
+      // Match the current transaction editor, keeping the same read-back,
+      // receipt and revision checks as the full-ledger baseline.
+      const result=await call(a.ctx,'save',{rev:a.rev,transaction:{id:record.id,record,create:false},files:[]});
+      check(result.rev===a.rev+1);
+      a.rev=result.rev;
+    }else await save(a);
     const s=await call(a.ctx,'state');
     check(s.id===a.id&&same(s.ledger,a.ledger)&&s.rev===a.rev);
   }

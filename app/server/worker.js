@@ -1,7 +1,8 @@
 'use strict';
 const {transport}=require('./smtp');
 const {pool,transaction,open,scope,mailConfig,serverTelegram,activeMail}=require('./db');
-const {readRecords}=require('./ledger');
+const {readRecords,pendingWarranties}=require('./ledger');
+const {digest}=require('../public/js/warranty-data');
 const logs=require('./logs');
 async function deliver(event,fn){
   const start=performance.now();
@@ -17,7 +18,7 @@ async function deliver(event,fn){
 }
 function mailer(config){
   const smtp=transport(config);
-  return (to,subject,text)=>smtp.sendMail({from:config.from,to,subject,text});
+  return (to,subject,text,html)=>smtp.sendMail({from:config.from,to,subject,text,html});
 }
 async function pendingMail(send){
   const {rows}=await pool.query(`WITH due AS (
@@ -47,29 +48,42 @@ async function remind(q,user,send){
   if(!email&&!telegram)return;
   const [day]=await q(`SELECT (now() AT TIME ZONE $1)::date::text AS today,
     ((now() AT TIME ZONE $1)::date+$2::int)::text AS cutoff, EXTRACT(hour FROM now() AT TIME ZONE $1) AS hour`,[zone,lead]);
-  if(Number(day.hour)<8||(!email||prefs.email_day===day.today)&&(!telegram||prefs.tg_day===day.today))return;
-  const {debts,subscriptions}=await readRecords(q,id,{},['debts','subscriptions']);
-  const due=[...subscriptions.filter(s=>!s.paused),...debts.filter(d=>d.installment&&d.original>d.payments.reduce((sum,p)=>sum+p.amount,0))]
-    .filter(r=>r.nextDue&&r.nextDue<=day.cutoff);
-  if(!due.length)return;
-  const text='You have '+due.length+' payment'+(due.length===1?'':'s')+' coming up or overdue. Open Centlet to review.';
-  if(email&&prefs.email_day!==day.today){
-    try{
-      await deliver('email_reminder',()=>send(user.email,'Centlet payment reminder',text));
-      await q('UPDATE preferences SET email_day=$2 WHERE user_id=$1',[id,day.today]);
-    }catch{console.error('Email reminder delivery failed.');}
+  if(Number(day.hour)<8)return;
+  let payment='';
+  if((email&&prefs.email_day!==day.today)||(telegram&&prefs.tg_day!==day.today)){
+    const {debts,subscriptions}=await readRecords(q,id,{},['debts','subscriptions']);
+    const due=[...subscriptions.filter(s=>!s.paused),...debts.filter(d=>d.installment&&d.original>d.payments.reduce((sum,p)=>sum+p.amount,0))]
+      .filter(r=>r.nextDue&&r.nextDue<=day.cutoff);
+    if(due.length)payment='You have '+due.length+' payment'+(due.length===1?'':'s')+' coming up or overdue. Open Centlet to review.';
   }
-  if(telegram&&prefs.tg_day!==day.today){
+  const pending=await pendingWarranties(q,id,day.today,email,telegram);
+  async function notify(channel,sendMessage){
+    const isEmail=channel==='email';
+    const dayColumn=isEmail?'email_day':'tg_day';
+    const marker=isEmail?'warranty_email_sent':'warranty_tg_sent';
+    const text=prefs[dayColumn]===day.today?'':payment;
+    const items=pending.filter(row=>row[channel]);
+    if(!items.length&&!text)return;
+    const message=items.length?digest(items.map(row=>row.item),text):{subject:'Centlet payment reminder',text,summary:text};
+    try{
+      await deliver(channel+'_reminder',()=>sendMessage(message));
+    }catch{
+      console.error(isEmail?'Email reminder delivery failed.':'Telegram reminder delivery failed.');
+      return;
+    }
+    if(text)await q(`UPDATE preferences SET ${dayColumn}=$2 WHERE user_id=$1`,[id,day.today]);
+    if(items.length)await q(`UPDATE records r SET ${marker}=r.warranty_due
+      FROM jsonb_to_recordset($2::jsonb) AS sent(kind text,id text,due text)
+      WHERE r.user_id=$1 AND r.kind=sent.kind AND r.id=sent.id AND r.warranty_due=sent.due`,
+      [id,JSON.stringify(items.map(row=>({kind:row.kind,id:row.id,due:row.warranty_due})))]);
+  }
+  if(email)await notify('email',m=>send(user.email,m.subject,m.text,m.html));
+  if(telegram)await notify('telegram',async message=>{
     const {token,chat}=prefs.telegram?open('telegram:'+id,prefs.telegram):fallback;
-    try{
-      await deliver('telegram_reminder',async()=>{
-        const result=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',redirect:'error',
-          signal:AbortSignal.timeout(6000),headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text})});
-        if(!result.ok)throw Object.assign(Error(),{status:result.status});
-      });
-      await q('UPDATE preferences SET tg_day=$2 WHERE user_id=$1',[id,day.today]);
-    }catch{console.error('Telegram reminder delivery failed.');}
-  }
+    const result=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(6000),headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:message.summary})});
+    if(!result.ok)throw Object.assign(Error(),{status:result.status});
+  });
 }
 // Keep verification off the reminder scan's critical path. Bounded pages
 // avoid retaining a list of all customer email addresses in the worker.
@@ -144,4 +158,4 @@ if(require.main===module){
   verification();
   logs.trace(maintenance);
 }
-module.exports={pendingMail,reminderPages,deliver};
+module.exports={pendingMail,remind,reminderPages,deliver};

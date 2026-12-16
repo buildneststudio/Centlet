@@ -136,6 +136,15 @@
 .gate-tabs:has([data-go=signup][aria-pressed=true]):before{transform:translateX(calc(100% + 4px))}
 .gate-tabs button{height:clamp(36px,4.3svh,45px);flex:1;color:var(--muted);font-size:16px;font-weight:550;transition:color .3s;border-radius:23px}
 .gate-tabs [aria-pressed=true]{color:var(--blue);font-weight:650}
+.gate-tabs [data-go=signup] .icon{display:none}
+.gate-tabs [aria-disabled=true]{display:flex;align-items:center;justify-content:center;gap:6px;cursor:default}
+.gate-tabs [aria-disabled=true] .icon{display:block;width:16px;height:16px}
+/* Keep both hints in the same space so a wrapped line never moves the form. */
+.gate-note:has(#signup-closed){display:grid}
+.gate-note:has(#signup-closed)>span{grid-area:1/1}
+#signup-closed{visibility:hidden}
+.gate-tabs:has([aria-disabled=true]:is(:hover,:focus))+.gate-step .gate-note>span:first-child{visibility:hidden}
+.gate-tabs:has([aria-disabled=true]:is(:hover,:focus))+.gate-step #signup-closed{visibility:visible}
 .gate-welcome .gate-step{animation:none}
 .gate-welcome h1{font-size:clamp(25px,3.1svh,31px);font-weight:720;letter-spacing:-.044em}
 .gate-welcome .gate-note{margin-top:7px;font-size:15px;line-height:1.45}

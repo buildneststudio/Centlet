@@ -1,4 +1,4 @@
-window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems,upcomingRow,openItem,topbarPopover}) => {
+window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems,upcomingRow,openItem,topbarPopover,warranties}) => {
   const cloud=window.CentletCloud;
   const prefs=()=>cloud.reminderPrefs();
   const set=change=>cloud.setReminder(change,render,notify);
@@ -6,12 +6,13 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
   let later=false, busy=false, lastCheck='', retryAfter=0;
   const due = () => {
     const end=store.addDays(store.localDate(),Number(prefs().lead??3));
-    return upcomingItems().filter(item=>item.date<=end);
+    return upcomingItems().filter(item=>item.date<=end).concat(warranties.alerts()).sort((a,b)=>a.date.localeCompare(b.date));
   };
   const status=()=>({
     granted: prefs().muted ? 'Off' : 'Allowed',default:'Ask first',denied:'Blocked in browser',unsupported:'In-app only'
   })[permission()];
-  const kind=item=>item.type==='Subscription'?'subscriptions':'debts';
+  const kind=item=>item.type==='Warranty'?(window.CentletWarranty.fromDebt(item.tx.id)?'debt-warranty':'transactions'):
+    item.type==='Subscription'?'subscriptions':'debts';
   const key=item=>kind(item)+':'+item.id;
   const read=new Map(cloud.user.readReminders.map(r=>[r.kind+':'+r.id,r.date]));
   const pending=new Set();
@@ -24,7 +25,7 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
   }
   function reminderRows(items){
     return `<div class="entry-list reminder-rows">${items.map(item=>`
-      <div class="reminder-line">${upcomingRow(item)}
+      <div class="reminder-line">${item.type==='Warranty'?warranties.row(item.tx):upcomingRow(item)}
         <button type="button" class="read-tick"><span>${icon('check')}</span></button>
       </div>`).join('')}</div>`;
   }
@@ -93,7 +94,7 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
     panel.setAttribute('role','dialog');
     panel.innerHTML=`<div class="panel-header"><h2>Reminders</h2>
       <button class="icon-button" aria-label="Close reminders">${icon('close')}</button></div>
-      <p class="section-description">${items.length?'Due soon or overdue':'No payments due in your reminder window.'}</p>
+      <p class="section-description">${items.length?'Due soon or overdue':'No reminders due right now.'}</p>
       ${reminderRows(items)}`;
     const close=topbarPopover(button,panel);
     if(!close)return;
@@ -108,7 +109,7 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
     if(document.querySelector('dialog[open]')) return;
     const items=due();
     openDialog('Reminders',`${test?`<div role="status" class="test-card">${icon('check')}<div><strong>Test reminder</strong><p>Your in-app alerts are working.</p></div></div>`:''}
-      <p class="section-description">${items.length ? 'Due soon or overdue' : 'No payments due in your reminder window.'}</p>
+      <p class="section-description">${items.length?'Due soon or overdue':'No reminders due right now.'}</p>
       ${reminderRows(items)}`,dialog=>{
       bindRows(dialog,items);
       dialog.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>openItem(b.dataset.action,b.dataset.id));
@@ -131,10 +132,13 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
     if(busy||window.CentletLock.locked) return;
     busy=true;
     try {
-      const rows=due(), count=rows.length, day=store.localDate();
-      const signature=day+'|'+rows.map(r=>r.id+':'+r.date).sort().join('|');
-      if(!count) return;
-      const text=`${count} payment${count===1?' is':'s are'} due soon or overdue.`;
+      // Keep warranties in the bell through expiry, but notify only on the chosen day.
+      const rows=due().filter(item=>item.type!=='Warranty'||item.notifyToday),day=warranties.report().today;
+      if(!rows.length)return;
+      const signature=day+'|'+rows.map(r=>key(r)+':'+r.date).sort().join('|');
+      const expiring=rows.filter(item=>item.type==='Warranty').length,count=rows.length-expiring;
+      const text=[count?`${count} payment${count===1?' is':'s are'} due soon or overdue.`:'',
+        expiring?`${expiring} warrant${expiring===1?'y expires':'ies expire'} soon.`:''].filter(Boolean).join(' ');
       const opts=prefs();
       if(opts.appOnly && permission()==='unsupported' && lastCheck!==signature) notify(text);
       lastCheck=signature;

@@ -5,6 +5,86 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 
+test('new deposits and repayments stay visible on a busy day without changing ledger order',()=>{
+  const {store,reports}=createStore(),ledger=store.initialState(),date='2026-12-12';
+  ledger.transactions=Array.from({length:1000},(_,i)=>({id:'t'+i,type:'expense',amount:100,date}));
+  ledger.transactions.push({id:'salary',type:'income',amount:9000,postedAt:40,date});
+  ledger.debts=[{id:'d',name:'Loan',direction:'owed',payments:[
+    {id:'payment',amount:200,postedAt:42,date},{id:'older',amount:100,postedAt:50,date:'2026-12-11'}
+  ]}];
+  const rows=reports.recentFirst([...reports.cashEntries(ledger,'2026-12-01','2026-12-31')]);
+  assert.deepEqual(rows.slice(0,4).map(r=>r.id),['payment','salary','t999','t998']);
+  assert.equal(rows.at(-1).id,'older');
+  assert.equal(ledger.transactions[0].id,'t0');
+});
+
+test('30 days of commitments include today and end on day 29 across New Year',()=>{
+  const {store,reports}=createStore(),ledger=store.initialState(),today='2026-12-16';
+  assert.equal(reports.commitmentEnd(today),'2027-01-14');
+  ledger.subscriptions=[today,'2027-01-14','2027-01-15'].map(nextDue=>({id:nextDue,nextDue,frequency:'once',amount:425}));
+  const status=reports.paymentStatus(ledger,today);
+  assert.deepEqual([...status.values()].map(s=>s.next30),[425,425,0]);
+});
+
+test('money lent is opt-in, follows its debt and never counts as a repayment',()=>{
+  const {reports,store}=createStore(),ledger=store.initialState();
+  const d={id:'loan',name:'Sam',startDate:'2026-12-01',original:10000,direction:'owed',
+    payments:[{id:'repayment',date:'2026-12-10',amount:4000}]};
+  ledger.debts=[d];
+  const report=()=>reports.expenses(ledger,'2026-12');
+  assert.equal(report().total,0);
+  assert.equal(report().income,4000);
+  d.recordLending=true;
+  assert.equal(report().total,10000);
+  assert.equal(report().slices[0].id,'money-lent');
+  assert.equal(report().slices[0].rows[0].debtId,'loan');
+  assert.equal(reports.remaining(d),6000);
+  const timeline=reports.timeline(ledger,'2026-12-01','2026-12-31');
+  assert.equal(timeline.spending,10000);
+  assert.equal(timeline.income,4000);
+  assert.equal(timeline.paid,0);
+  assert.equal(timeline.received,4000);
+  d.original=13000;
+  assert.equal(report().total,13000);
+  d.startDate='2026-11-30';
+  assert.equal(report().total,0);
+  assert.equal(reports.expenses(ledger,'2026-11').total,13000);
+  assert.equal(report().income,4000);
+  d.recordLending=false;
+  assert.equal(reports.expenses(ledger,'2026-11').total,0);
+});
+
+test('transaction grouping keeps income separate from spending in the same category',()=>{
+  const {reports,store}=createStore(),ledger=store.initialState();
+  ledger.transactions=[{type:'income',amount:500,date:'2026-12-01',categoryId:'food'},
+    {type:'expense',amount:120,date:'2026-12-01',categoryId:'food'},
+    {type:'income',amount:25,date:'2026-12-01'}];
+  const groups=reports.incomeGroups(ledger,ledger.transactions);
+  assert.equal(groups.length,2);
+  assert.equal(groups[0].amount,500);
+  assert.equal(groups[1].name,'Income');
+  assert.equal(reports.expenses(ledger,'2026-12').total,120);
+});
+
+test('installments link to one warranty without posting the purchase price',()=>{
+  const {reports,store}=createStore(),ledger=store.initialState();
+  const model=require('../../app/public/js/warranty-data');
+  const debt={id:'watch',direction:'owe',name:'Store',startDate:'2026-09-30',original:10000,
+    warranty:{name:'Watch',seller:'Shop',lead:7,months:12,expiry:'2027-09-30'},attachments:[{name:'invoice.pdf'}],payments:[]};
+  ledger.debts.push(debt);
+  assert.equal(reports.expenses(ledger,'2026-12').total,0);
+  debt.payments.push({id:'one',amount:7000,date:'2026-11-01'},{id:'two',amount:3000,date:'2026-12-01'});
+  const summary=model.report(model.purchases(ledger),'2026-12-15');
+  assert.equal(summary.covered,1);
+  assert.equal(summary.value,10000);
+  assert.ok(model.valid(summary.rows[0]));
+  assert.equal(summary.rows[0].attachments[0].name,'invoice.pdf');
+  const december=reports.expenses(ledger,'2026-12');
+  assert.equal(december.total,3000);
+  assert.equal(december.slices[0].rows[0].purchase.id,summary.rows[0].id);
+  assert.equal(reports.remaining(debt),0);
+});
+
 test('monthly comparisons align partial months and include repayments exactly once',()=>{
   const {reports,store}=createStore(),ledger=store.initialState();
   const row=(date,amount,categoryId='groceries',type='expense')=>({date,amount,categoryId,type});
@@ -207,14 +287,60 @@ function createStore() {
     constructor(...args) { super(...(args.length ? args : [2026, 11, 12, 12, 0, 0])); }
     static now() { return new Date(2026, 11, 12, 12, 0, 0).getTime(); }
   }
-  const context = { window: { CentletCloud }, console, Date: FixedDate, crypto: { randomUUID: () => `id-${++sequence}` } };
+  const context = { window: { CentletCloud }, console, structuredClone, Date: FixedDate, crypto: { randomUUID: () => `id-${++sequence}` } };
   vm.runInNewContext(source, context);
+  context.window.CentletWarranty=require('../../app/public/js/warranty-data');
   vm.runInNewContext(reportsSource, context);
   const store=context.window.CentletStore;
   assert.equal(store.get().transactions.length,0);
   store.replace(sampleLedger(store));
   return { store: context.window.CentletStore, reports: context.window.CentletReports, failWrites: () => { failWrites = true; } };
 }
+
+test('a rejected transaction change leaves the last confirmed receipt and entry intact',()=>{
+  const {store,failWrites}=createStore(),initial=store.initialState();
+  initial.transactions=[{id:'buy',amount:500,attachments:[{name:'file.png'}]}];
+  store.replace(initial);failWrites();
+  assert.throws(()=>store.update(next=>{
+    next.transactions[0].amount=700;
+    next.transactions[0].attachments.pop();
+  },'buy'),/save unavailable/);
+  assert.equal(store.get(),initial);
+  assert.equal(store.get().transactions[0].amount,500);
+  assert.equal(store.get().transactions[0].attachments[0].name,'file.png');
+});
+
+test('entry names stay separate from notes and old ledgers keep their labels',()=>{
+  const {store}=createStore();
+  assert.equal(store.entryTitle({description:'Taxi\nWork trip'},'Transport'),'Taxi');
+  assert.equal(store.entryTitle({title:'',description:'Private note'},'Transport'),'Transport');
+  assert.equal(store.entryTitle({title:'Taxi',description:'Private note'},'Transport'),'Taxi');
+  assert.equal(store.entryTitle({title:'',warranty:{name:'Headphones'}},'Shopping'),'Shopping');
+});
+
+test('lifetime subscriptions appear once and stop after their payment',()=>{
+  const {store,reports}=createStore();
+  const sub={id:'licence',nextDue:store.localDate(),categoryId:'subscriptions',amount:2100,
+    name:'Editor',frequency:'lifetime',automatic:true,paused:false};
+  const ledger=store.initialState();
+  ledger.subscriptions.push(sub);
+  assert.deepEqual([...reports.datesInRange(sub,'2025-01-01','2032-12-31')],[sub.nextDue]);
+  store.replace(ledger);
+  assert.equal(store.recordAutomatic(),1);
+  assert.equal(store.recordAutomatic(),0);
+  assert.equal(store.get().subscriptions[0].nextDue,'');
+  assert.equal(store.get().transactions.length,1);
+});
+
+test('a debt category does not reclassify or duplicate the repayment',()=>{
+  const {store,reports}=createStore(),ledger=store.initialState();
+  ledger.debts.push({id:'car',direction:'owe',categoryId:'transport',original:5000,
+    payments:[{id:'one',amount:1750,date:store.localDate()}]});
+  const entries=[...reports.cashEntries(ledger,'2026-12-01','2026-12-31')];
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].categoryId,store.paymentCategory.id);
+  assert.equal(entries[0].amount,1750);
+});
 
 test('sample data produces the stated spending and income totals', () => {
   const { store } = createStore();

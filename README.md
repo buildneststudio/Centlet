@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  Track spending, plan budgets and manage subscriptions and debts on your own server.
+  Track income, spending, budgets, subscriptions, debts and warranties on your own server.
 </p>
 
 <p align="center">
@@ -38,13 +38,15 @@
 ![Centlet on desktop in light mode with monthly spending and upcoming bills, alongside the mobile budget dashboard in dark mode](docs/screenshots/dashboard.png)
 
 <details>
-<summary><strong>More screenshots</strong> · Categories, payments and PDF reports</summary>
+<summary><strong>More screenshots</strong> · Transactions, warranties, payments and reports</summary>
 
 [View the dark dashboard on desktop and mobile](docs/screenshots/dark-mode.png) or select a screenshot below to enlarge it.
 
-| Expenses by category | Category details |
+| Transactions | Warranties |
 | :---: | :---: |
-| [![Grouped expenses with totals and spending shares](docs/screenshots/expenses.jpg)](docs/screenshots/expenses.jpg) | [![Grocery payments and remaining budget](docs/screenshots/category.jpg)](docs/screenshots/category.jpg) |
+| [![Money in and out by date with daily totals](docs/screenshots/transactions.jpg)](docs/screenshots/transactions.jpg) | [![Warranty coverage, expiry dates and open claims](docs/screenshots/warranties.jpg)](docs/screenshots/warranties.jpg) |
+| **Grouped by category** | **Category details** |
+| [![Category totals, entry counts and warranties](docs/screenshots/expenses.jpg)](docs/screenshots/expenses.jpg) | [![Grocery payments and remaining budget](docs/screenshots/category.jpg)](docs/screenshots/category.jpg) |
 | **Monthly spending** | **Budget by category** |
 | [![Spending over twelve months](docs/screenshots/spending.jpg)](docs/screenshots/spending.jpg) | [![Monthly budget and spending by category](docs/screenshots/budget.jpg)](docs/screenshots/budget.jpg) |
 | **Subscriptions** | **Debt payments** |
@@ -56,32 +58,35 @@
 
 ## Features
 
-[<img src="docs/icons/entries.svg" width="26" align="absmiddle" alt="Entry guide">](docs/using-centlet.md#record-entries-and-debts "Entry guide") &nbsp;**Expenses & income** · Track entries, group expenses by category and attach receipts.
+[<img src="docs/icons/entries.svg" width="26" align="absmiddle" alt="Transaction guide">](docs/using-centlet.md#record-entries-and-debts "Transaction guide") &nbsp;**Transactions** · See income and spending together, check daily totals or group by category.
 
-[<img src="docs/icons/budgets.svg" width="26" align="absmiddle" alt="Budget guide">](docs/using-centlet.md#use-monthly-budgets "Budget guide") &nbsp;**Budgets** · Set a monthly total, category limits or both.
+[<img src="docs/icons/warranties.svg" width="26" align="absmiddle" alt="Warranty guide">](docs/using-centlet.md#track-a-warranty "Warranty guide") &nbsp;**Warranties** · Keep receipts with purchases, log claims and get a reminder 7 or 30 days before expiry.
 
-[<img src="docs/icons/subscriptions.svg" width="26" align="absmiddle" alt="Subscription price history">](docs/using-centlet.md#explore-reports "Subscription price history") &nbsp;**Subscriptions** · See price changes and upcoming renewals.
+[<img src="docs/icons/budgets.svg" width="26" align="absmiddle" alt="Budget guide">](docs/using-centlet.md#use-monthly-budgets "Budget guide") &nbsp;**Budgets** · Set monthly and category limits, then see how much you have left.
 
-[<img src="docs/icons/debts.svg" width="26" align="absmiddle" alt="Repayment guide">](docs/using-centlet.md#record-entries-and-debts "Repayment guide") &nbsp;**Debts** · Track what you owe and what others owe you.
+[<img src="docs/icons/subscriptions.svg" width="26" align="absmiddle" alt="Subscription price history">](docs/using-centlet.md#explore-reports "Subscription price history") &nbsp;**Subscriptions** · Check upcoming renewals, record payments and compare past prices.
 
-[<img src="docs/icons/reports.svg" width="26" align="absmiddle" alt="Report guide">](docs/using-centlet.md#explore-reports "Report guide") &nbsp;**Reports** · Compare spending, income and cash flow. [Export a PDF](docs/using-centlet.md#review-a-month) for any period.
+[<img src="docs/icons/debts.svg" width="26" align="absmiddle" alt="Repayment guide">](docs/using-centlet.md#record-entries-and-debts "Repayment guide") &nbsp;**Debts** · Track money borrowed or lent, installment progress and outstanding balances.
+
+[<img src="docs/icons/reports.svg" width="26" align="absmiddle" alt="Report guide">](docs/using-centlet.md#explore-reports "Report guide") &nbsp;**Reports** · Explore cash flow and [preview a PDF](docs/using-centlet.md#review-a-month) with or without individual transactions.
 
 [<img src="docs/icons/reminders.svg" width="26" align="absmiddle" alt="Reminder setup">](docs/self-hosting.md#mail-and-reminders "Reminder setup") &nbsp;**Reminders** · Choose in-app, browser, email or Telegram alerts.
 
-[<img src="docs/icons/accounts.svg" width="26" align="absmiddle" alt="Account settings">](docs/self-hosting.md#accounts-and-app-lock "Account settings") &nbsp;**Private accounts** · Keep records separate. Add two-factor sign-in.
+[<img src="docs/icons/accounts.svg" width="26" align="absmiddle" alt="Account settings">](docs/self-hosting.md#accounts-and-app-lock "Account settings") &nbsp;**Private accounts** · Each user has separate records and optional two-factor sign-in. Hosts can [close sign-ups](docs/self-hosting.md#control-sign-ups).
 
 [<img src="docs/icons/backups.svg" width="26" align="absmiddle" alt="Backup and restore guide">](docs/self-hosting.md#backups-and-updates "Backup and restore guide") &nbsp;**Backups** · Schedule backups and include receipts in ZIP downloads.
 
 <details>
 <summary><strong>More features and settings</strong></summary>
 
-- **Dashboard** · Compare spending with last month and open a category to see its budget and payments.
-- **Everyday edits** · Zoom in on a receipt, keep your place after saving and [undo eligible changes](docs/using-centlet.md#record-entries-and-debts) within 10 seconds.
-- **Search and filters** · Search notes, filter by category or browse months by activity type.
+- **Dashboard** · Compare spending with last month. On mobile, check income and remaining money directly below the chart.
+- **Receipts** · Attach images or PDFs, watch the upload progress on the Save button and zoom in to read the details.
+- **Search and edits** · Filter by direction, source or category. Keep your place after editing and [undo eligible changes](docs/using-centlet.md#record-entries-and-debts) within 10 seconds.
+- **Installment purchases** · Link a warranty to the item once. Only payments count as spending, and coverage stays on file after the last payment.
 - **Personalization** · Choose category icons, a time zone and [one of 165 currencies](docs/self-hosting.md#account-currency). When switching currencies, keep your amounts or apply your own exchange rate.
 - **Flexible budgets** · Change a limit for [one month or future months](docs/using-centlet.md#use-monthly-budgets). Track what you’ve spent and what’s left in each category.
 - **Payment history** · Review automatic renewals and change a plan’s price without altering past charges. Partial payments and fixed installments update your debt balance and monthly totals.
-- **Reports** · Compare past and projected subscription payments, see category trends and follow your income through the cash flow diagram. Choose [rolling periods, calendar years or custom dates](docs/using-centlet.md#explore-reports).
+- **Reports** · Start with this month or select [another period](docs/using-centlet.md#explore-reports). Scroll through the PDF, then download or share it. Notes and attachments stay out of the export.
 - **Mobile** · [Install Centlet on iOS or Android](docs/using-centlet.md#add-centlet-to-your-phone). Choose light, dark or system mode.
 - **Account security** · Set up an authenticator, save recovery codes, end other sessions or [lock this device with a PIN](docs/self-hosting.md#accounts-and-app-lock).
 - **Backup and restore** · Save copies hourly, daily or weekly. [Restore your account](docs/self-hosting.md#backups-and-updates) from a saved copy or an uploaded ZIP.
@@ -104,7 +109,7 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-Open **[localhost:4175](http://localhost:4175/)** and choose **Sign up**.
+Open **[localhost:4175](http://localhost:4175/)**. On a new installation, choose **Sign up** to create your first account.
 
 <details>
 <summary><strong>Where do I get my verification code?</strong></summary>
@@ -122,6 +127,8 @@ Keep test mode local. Anyone with Docker access can read the test inbox.
 ## Server setup
 
 For real accounts, [configure email](docs/self-hosting.md#email) in `.env` **before the first sign-up**. Each user gets a private account with optional two-factor authentication.
+
+Sign-ups are open by default. To [close sign-ups](docs/self-hosting.md#control-sign-ups) after creating your account, set `CENTLET_ALLOW_SIGNUPS=false` in `.env` and run `docker compose up -d --wait`. Upgrading from v0.2.1 or earlier? Use the [updated Compose file](compose.yaml) for this option and keep your existing `.env`.
 
 [Hosting guide](docs/self-hosting.md) · [Backups](docs/self-hosting.md#backups-and-updates) · [Troubleshooting](docs/self-hosting.md#troubleshooting) · [Tests](docs/testing.md) · [Releases](docs/releases.md)
 

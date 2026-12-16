@@ -1,9 +1,8 @@
-/* One local surface for saved attachments, unsaved files and generated
-   reports. Render one page at a time. No embedded HTML or document scripts. */
-window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
+/* Attachment viewer. Keep rotation and file navigation independent of report reading. */
+window.CentletViewer=({icon,load,count=1,index=0})=>{
   const d=document.createElement('dialog');
-  d.className='file-viewer'+(report?' month-preview':'');
-  d.setAttribute('aria-label',report?'PDF preview':'Attachment preview');
+  d.className='file-viewer';
+  d.setAttribute('aria-label','Attachment preview');
   const control=(id,glyph,label)=>`<button type="button" class="icon-button" data-tool="${id}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`;
   d.innerHTML=`<div class="dialog-content">
     <div class="sheet-handle" aria-hidden="true"></div>
@@ -11,21 +10,19 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
       ${count>1?control('prev','left','Previous attachment'):''}
       <div class="viewer-name"><h2></h2><small></small></div>
       ${count>1?control('next','right','Next attachment'):''}
-      ${report?control('share','share','Share PDF'):''}
       <a class="icon-button" data-download hidden></a>
       <button class="icon-button" data-close aria-label="Close preview">${icon('close')}</button>
     </div>
-    ${report?`<label class="report-option"><span class="switch"><input type="checkbox" role="switch" id="include-entries"><span></span></span> Include transaction details</label>`:''}
     <div class="viewer-stage"><div class="viewer-paper"></div><span class="viewer-message" role="status"></span></div>
     <div class="viewer-footer">
-      <div class="paper-pages" role="group" aria-label="Report pages" hidden></div>
+      <div class="paper-pages" role="group" aria-label="Attachment pages" hidden></div>
       <div class="viewer-tools">${control('out','minus','Zoom out')}<output>100%</output>${control('in','plus','Zoom in')}
         ${control('fit','fit','Fit to screen')}${control('turn','rotate','Rotate clockwise')}</div>
-    </div><div class="viewer-notice" role="status" hidden></div></div>`;
+    </div></div>`;
   const q=selector=>d.querySelector(selector),tool=name=>q('[data-tool="'+name+'"]');
   const stage=q('.viewer-stage'),paper=q('.viewer-paper'),msg=q('.viewer-message'),pager=q('.paper-pages'),download=q('[data-download]');
-  const title=q('h2'),subtitle=q('small'),notice=q('.viewer-notice');
-  let documentTask,renderTask,doc,link,file,selected=initial,serial=0,drawId=0;
+  const title=q('h2'),subtitle=q('small');
+  let documentTask,renderTask,doc,link,selected=1,serial=0,drawId=0;
   let zoom=1,angle=0,dx=0,dy=0,width=0,height=0;
   const clamp=(n,max)=>Math.min(max,Math.max(-max,n));
   function transform(){
@@ -49,16 +46,15 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
   function clear(){
     serial++;drawId++;
     renderTask?.cancel();documentTask?.destroy().catch(()=>{});
-    renderTask=documentTask=doc=file=null;
+    renderTask=documentTask=doc=null;
     paper.replaceChildren();width=height=0;
     if(link)URL.revokeObjectURL(link);
     link=null;download.hidden=true;download.removeAttribute('href');
-    pager.hidden=true;notice.hidden=true;
-    if(report)tool('share').disabled=true;
+    pager.hidden=true;
   }
   function pages(){
     const total=doc.numPages;
-    pager.hidden=total===1&&!report;
+    pager.hidden=total===1;
     if(pager.hidden)return;
     const jump=(n,label,glyph)=>`<button class="icon-button" aria-label="${label}" data-sheet="${n}" ${n<1||n>total?'disabled':''}>${icon(glyph)}</button>`;
     const numbers=total>6?`<span aria-live="polite">${selected} / ${total}</span>`:
@@ -82,23 +78,13 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
       const viewport=pdfPage.getViewport({scale});
       const canvas=document.createElement('canvas');
       canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-      const description=file?.labels?.[n-1]||'Page '+n;
+      const description='Page '+n;
       canvas.setAttribute('aria-label',description);
       renderTask=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport});
       await renderTask.promise;
       if(ticket!==drawId)return;
       pdfPage.cleanup();
       paper.replaceChildren(canvas);
-      if(report){
-        subtitle.textContent=description+' · '+n+' / '+doc.numPages;
-        if(n===1)for(const entry of file.contents){
-          const jump=document.createElement('button');
-          jump.dataset.sheet=entry.number;
-          jump.setAttribute('aria-label',entry.label);
-          jump.style.top=entry.top+'%';
-          paper.append(jump);
-        }
-      }
       width=base.width;height=base.height;
       msg.textContent='';reset();
     }catch{
@@ -110,16 +96,14 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
     clear();index=i;
     const ticket=serial;
     if(count>1){tool('prev').disabled=!i;tool('next').disabled=i===count-1;}
-    title.textContent=report?'PDF preview':'Attachment';
+    title.textContent='Attachment';
     subtitle.textContent='';
-    msg.textContent=report?'Preparing report…':'Opening attachment…';
+    msg.textContent='Opening attachment…';
     try{
-      const result=await load(i,!!q('#include-entries')?.checked);
+      const {source,name}=await load(i);
       if(ticket!==serial||!d.isConnected)return;
-      file=result;
-      const {source,name}=file;
-      if(!report)title.textContent=name;
-      subtitle.textContent=report?name:(i+1)+' of '+count;
+      title.textContent=name;
+      subtitle.textContent=(i+1)+' of '+count;
       link=URL.createObjectURL(source);
       const isPDF=source.type==='application/pdf';
       download.classList.toggle('pdf-button',isPDF);
@@ -127,7 +111,6 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
       download.title=isPDF?'Download PDF':'Download';
       download.setAttribute('aria-label',download.title);
       download.href=link;download.download=name;download.hidden=false;
-      if(report)tool('share').disabled=false;
       if(isPDF){
         const pdf=await import('/js/pdf.mjs');
         const data=await source.arrayBuffer();
@@ -151,16 +134,8 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
     }catch(e){
       if(ticket!==serial)return;
       msg.textContent=link?'Preview unavailable. Download the file to open it.':e.status===404?'File not available. Restore it to the uploads folder and try again.':
-        report?'Unable to prepare this PDF. Try a shorter period or reconnect.':'Unable to open this file. Check your connection.';
+        'Unable to open this file. Check your connection.';
     }
-  }
-  async function share(){
-    const files=[new File([file.source],file.name,{type:'application/pdf'})];
-    try{
-      if(navigator.canShare?.({files})){await navigator.share({files,title:'Centlet report'});return;}
-    }catch(e){if(e.name==='AbortError')return;}
-    notice.hidden=false;
-    notice.textContent='File sharing is unavailable here. Download the PDF and share the saved file.';
   }
   const observer=new ResizeObserver(transform);
   d.addEventListener('click',e=>{
@@ -174,7 +149,6 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
       case 'fit':reset();break;
       case 'prev':open(index-1);break;
       case 'next':open(index+1);break;
-      case 'share':share();break;
     }
   });
   d.onkeydown=e=>{
@@ -212,9 +186,8 @@ window.CentletViewer=({icon,load,count=1,index=0,report=false,initial=1})=>{
     }else transform();
   };
   stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>pointers.delete(e.pointerId);
-  if(report)q('#include-entries').onchange=()=>open(index,selected);
   d.addEventListener('close',()=>{observer.disconnect();clear();},{once:true});
   document.body.append(d);
   window.CentletMotion.show(d);
-  observer.observe(stage);open(index,initial);
+  observer.observe(stage);open(index);
 };

@@ -40,7 +40,7 @@ window.CentletReceipts = (() => {
     return owners(state).every(record=>record.attachments===undefined ||
       (Array.isArray(record.attachments) && record.attachments.length<=5 && record.attachments.every(valid)));
   }
-  async function commit(files,save) {
+  async function commit(files,save,progress) {
     const additions = [];
     const refs = [];
     for (const item of files) {
@@ -50,7 +50,7 @@ window.CentletReceipts = (() => {
       additions.push({key,source});
       refs.push({key,name:item.name,type:item.type,size:source.size});
     }
-    return window.CentletCloud.commit(additions,()=>save(refs));
+    return window.CentletCloud.commit(additions,()=>save(refs),progress);
   }
   async function restore(next) {
     await commit(all(next),refs=>{
@@ -128,6 +128,7 @@ window.CentletReceipts = (() => {
       });
     }
     function add(batch) {
+      if(dialog.hasAttribute('data-saving'))return;
       if (files.length + batch.length > 5) return error('Attach up to five files per entry.');
       const accepted = [];
       for(const f of batch) {

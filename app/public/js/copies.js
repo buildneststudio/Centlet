@@ -73,12 +73,16 @@
     a.href='/cloud-api/'+path;
     a.download='Centlet.zip';a.click();
   }
+  function requestBackup(button){
+    return c.withSaveButton(button,()=>c.backupAction(()=>api('copy-new')),
+      {pending:'Requesting backup…',success:'Backup requested'});
+  }
   async function start(make,tab='saved'){
     const button=document.querySelector('#settings-backups .copy-actions');
     if(!button||button.inert)return;
     button.inert=true;
     try{
-      if(make)await c.backupAction(()=>api('copy-new'));
+      if(make)await requestBackup(button.querySelector('[data-copy=create]'));
       const data=await api('copy-list');
       if(!button.isConnected||c.locked||document.querySelector('#dialog-root dialog[open]'))return;
       dialog('Backup manager',`<div class="copies">
@@ -193,11 +197,12 @@
         if(key==='save'){
           const frequency=find('#copy-frequency').value;
           const [hour,minute]=find('#copy-time').value.split(':').map(Number);
-          paint(await api('copy-plan',{enabled:active(btn('enabled')),frequency,hour:frequency==='hourly'?0:hour,
-            minute:frequency==='hourly'?find('#copy-minute').valueAsNumber:minute,keep:find('#copy-keep').valueAsNumber}));
+          const plan={enabled:active(btn('enabled')),frequency,hour:frequency==='hourly'?0:hour,
+            minute:frequency==='hourly'?find('#copy-minute').valueAsNumber:minute,keep:find('#copy-keep').valueAsNumber};
+          paint(await c.withSaveButton(button,()=>api('copy-plan',plan)));
           status.textContent='Schedule saved.';return;
         }
-        if(key==='create')await c.backupAction(()=>api('copy-new'));
+        if(key==='create')await requestBackup(button);
         if(key==='delete'){
           if(!await ask({title:'Delete backup?',message:'This permanently deletes the backup from '+date(item.created)+'.',
             detail:'Your current records, attachments and other backups will stay unchanged.'}))return;

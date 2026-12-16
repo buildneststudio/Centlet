@@ -3,7 +3,7 @@ const {Readable}=require('node:stream');
 const {crc32}=require('node:zlib');
 const yazl=require('yazl'),yauzl=require('yauzl');
 const {seal,open,mac,encrypt,decrypt,fail}=require('./db');
-const {kinds,validate,preferences,reminders}=require('./ledger');
+const {kinds,validate,preferences,reminders,warrantyDue}=require('./ledger');
 const storage=require('./storage');
 const {PART}=storage,MAX=16*1024*PART,ROW=64*PART;
 const tag=(uid,cid,n)=>'zip:'+uid+':'+cid+':'+n;
@@ -173,12 +173,13 @@ async function readRecords(zip,entry,q,uid,refs){
     for(const k of kinds){
       for(const r of batch[k]){
         check(positions[k]<500000);
-        insert.push({kind:k,id:r.id,position:positions[k]++,audit_state:require('./audit').snapshot(uid,k,r),body:seal(uid+':'+k+':'+r.id,r),fingerprint:mac(uid+':'+JSON.stringify(r))});
+        insert.push({kind:k,id:r.id,position:positions[k]++,audit_state:require('./audit').snapshot(uid,k,r),body:seal(uid+':'+k+':'+r.id,r),
+          fingerprint:mac(uid+':'+JSON.stringify(r)),warranty_due:warrantyDue(uid,r)});
       }
       batch[k].length=0;
     }
-    await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state) SELECT $1,r.* FROM jsonb_to_recordset($2)
-      AS r(kind text,id text,position int,body text,fingerprint text,audit_state text)`,[uid,JSON.stringify(insert)]);
+    await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due) SELECT $1,r.* FROM jsonb_to_recordset($2)
+      AS r(kind text,id text,position int,body text,fingerprint text,audit_state text,warranty_due text)`,[uid,JSON.stringify(insert)]);
     bytes=count=0;
   }
   for await(const pair of lines(zip,entry)){

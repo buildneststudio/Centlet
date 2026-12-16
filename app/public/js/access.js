@@ -49,6 +49,77 @@
   const qr=data=>`<div class="cloud-key"><img src="${data.qr}" alt="Authenticator setup QR code"><details><summary>Enter a setup key instead</summary><code>${data.secret}</code></details></div>${digits()}`;
   const codes=data=>`<p class="cloud-help">Keep these codes in a safe place. Each works once. You won’t see them again.</p><div class="codes">${data.codes.map(v=>'<code>'+esc(v)+'</code>').join('')}</div>`;
   const formBody=(body,submit,footer='',mode='')=>`<form class="form-stack cloud-form${mode?' '+mode+'-form':''}" method="post">${body}<div class="form-error" role="alert"></div><button type="submit" class="btn btn-primary">${submit}</button>${footer}</form>`;
+  // Keep the original label in layout. Only a confirmed write earns the tick.
+  async function withSaveButton(button,work,{attachments=0,leaving=false,pending='Saving…',success='Saved'}={}){
+    const dialog=button.closest('dialog');
+    dialog?.finishLift?.();
+    const content=dialog?.querySelector('.dialog-content');
+    const controls=content?content.querySelectorAll('button:enabled,input:enabled,select:enabled,textarea:enabled'):[button];
+    const indicator=document.createElement('span');
+    indicator.className='save-indicator';
+    indicator.setAttribute('aria-hidden','true');
+    indicator.innerHTML=`<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="rotate(-90 16 16)">
+        <circle cx="16" cy="16" r="12.6" opacity=".29"/>
+        <circle cx="16" cy="16" r="12.6" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="72"/>
+      </g>
+      <path d="M6.2 16.6 12.75 23.1 26 9.2" pathLength="1" stroke-width="3.35"/>
+    </svg>`;
+    const arc=indicator.querySelector('circle:last-child');
+    const live=document.createElement('span');
+    live.className='save-status';
+    live.setAttribute('role','status');
+    live.setAttribute('aria-atomic','true');
+    // Keep announcements outside the inert form, inside the active modal.
+    (dialog||document.body).append(live);
+    const what=attachments===1?'attachment':'attachments';
+    function progress(phase,fraction){
+      const label=phase==='prepare'?'Preparing '+what+'…':phase==='upload'?'Uploading '+what+'…':pending;
+      if(live.textContent!==label)live.textContent=label;
+      // Upload completion only means the bytes arrived. Wait for the response.
+      if(phase==='save'&&attachments)fraction=1;
+      if(Number.isFinite(fraction)){
+        arc.setAttribute('stroke-dashoffset',100*(1-Math.min(1,Math.max(0,fraction))));
+        button.dataset.savePhase=fraction>=1?'confirm':'upload';
+      }else button.dataset.savePhase='pending';
+    }
+    button.append(indicator);
+    progress(attachments?'prepare':'save');
+    if(dialog){
+      // Keyboard submission can happen with the action below the fold.
+      const bounds=content.getBoundingClientRect(),rect=button.getBoundingClientRect();
+      if(rect.bottom>bounds.bottom||rect.top<bounds.top)button.scrollIntoView({block:'nearest',behavior:'instant'});
+      dialog.dataset.saving='';
+      content.inert=true;
+      content.setAttribute('aria-busy','true');
+    }
+    for(const control of controls)control.disabled=true;
+    let confirmed=false;
+    try{
+      const result=await work(progress);
+      if(success&&button.isConnected){
+        confirmed=true;
+        button.dataset.savePhase='saved';
+        live.textContent=success;
+        await new Promise(resolve=>setTimeout(resolve,300));
+      }
+      return result;
+    }finally{
+      live.remove();
+      // Leave the tick in place through the sheet's exit animation.
+      if(!confirmed||!leaving){
+        delete button.dataset.savePhase;
+        indicator.remove();
+      }
+      for(const control of controls)control.disabled=false;
+      if(dialog){
+        content.inert=false;
+        content.removeAttribute('aria-busy');
+        delete dialog.dataset.saving;
+      }
+    }
+  }
+  c.withSaveButton=withSaveButton;
   function bind(form,onSubmit){
     form.onsubmit=async e=>{
       e.preventDefault();
@@ -60,22 +131,21 @@
       form.inert=true;form.setAttribute('aria-busy','true');
       if(panel)panel.inert=true;
       const submit=form.querySelector('[type=submit]');
-      const label=submit?.textContent;
-      const progress=setTimeout(()=>{
-        if(submit&&form.isConnected)submit.textContent=form.closest('dialog[data-saving]')?'Updating records…':label==='Sign in'?'Signing in…':'Please wait…';
-      },250);
-      try{await onSubmit(values,form);}
+      try{
+        const options=panel?{pending:submit.textContent==='Sign in'?'Signing in…':'Please wait…',success:''}:{leaving:true};
+        const next=await withSaveButton(submit,()=>onSubmit(values,form),options);
+        // A dialog can dismiss or open the next step only after it unlocks.
+        if(typeof next==='function')next();
+      }
       catch(e){error.textContent=e.message==='Failed to fetch'?'Check your connection and try again.':e.message;}
       finally{
-        clearTimeout(progress);
-        if(submit)submit.textContent=label;
         form.inert=false;form.removeAttribute('aria-busy');
         if(panel)panel.inert=false;
       }
     };
   }
   Object.assign(c,{esc,field,password,rules,factor,digits,pin,select,toggle,timing,zones,zoneOptions,qr,codes,formBody,bind});
-  let test=false,deadline=0,expiryTimer,welcome;
+  let test=false,allowSignups=true,deadline=0,expiryTimer,welcome;
   function expiredSignIn(){
     show('Sign-in expired','For your security, enter your email and password again to start a new sign-in.','','Back to sign in',()=>login());
   }
@@ -106,7 +176,7 @@
       ${formBody(body,submit,footer,mode)}`;
     if(mode!=='error'&&c.user&&!c.user.locked&&(c.user.guest||!c.user.ready)){
       welcome??=c.mountWelcome(root);
-      welcome.update(step,mode);
+      welcome.update(step,mode,allowSignups);
     }else{
       closeWelcome();
       root.innerHTML=`<main class="gate"><div class="brand">${c.logo}</div>
@@ -118,6 +188,9 @@
     const routes={login:()=>login(address()),signup:()=>begin('signup',address()),reset:()=>begin('reset',address()),logout:c.logout,...links};
     root.querySelectorAll('[data-go]').forEach(b=>b.onclick=async()=>{
       if(panel.inert||b.getAttribute('aria-pressed')==='true')return;
+      // Touch browsers don't always focus a button on tap. Show the reason
+      // without replacing the sign-in form or losing the entered credentials.
+      if(b.getAttribute('aria-disabled')==='true'){b.focus({preventScroll:true});return;}
       panel.inert=true;
       try{await routes[b.dataset.go]();}
       catch(e){panel.querySelector('.form-error').textContent=e.message;}
@@ -147,7 +220,9 @@
   }
   function login(address=''){
     c.setAppearance('light');
-    const form=show('Welcome back','Sign in to your Centlet account.',
+    const note='Sign in to your Centlet account.';
+    const form=show('Welcome back',allowSignups?note:
+      '<span>'+note+'</span><span id="signup-closed" role="tooltip">The administrator has disabled sign-ups.</span>',
       email(address)+password('password',false,'Password',button('reset','Forgot password?')),'Sign in',signIn,{},'','login');
     const input=form.elements.password;
     input.placeholder='Enter your password';
@@ -227,7 +302,7 @@
     c.setAppearance(defaults.theme);
     const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
     const canNotify=window.isSecureContext&&typeof window.Notification?.requestPermission==='function';
-    const options='<div class="setup-options">'+toggle('income','Track income',defaults.incomeEnabled,'income')+toggle('lock','Use a PIN on this device',false,'lock')+
+    const options='<div class="setup-options">'+toggle('income','Show income summaries',defaults.incomeEnabled,'income')+toggle('lock','Use a PIN on this device',false,'lock')+
       '<div class="cloud-pair setup-extra" id="pin-options" hidden>'+pin()+timing()+'</div>'+
       toggle('email','Email reminders',c.user.emailAvailable,'mail')+
       (canNotify?toggle('browser','Browser reminders',false,'desktop'):'')+
@@ -280,7 +355,10 @@
     if(c.user.guest){
       // A sign-in after an expired session starts with a fresh view.
       if(history.state?.centlet)history.replaceState(null,'');
-      test=(await api('config')).test;login();return;
+      const config=await api('config');
+      test=config.test;
+      allowSignups=config.allowSignups!==false;
+      login();return;
     }
     if(c.user.locked){
       show('Centlet is locked','Enter your PIN to continue.',pin(),'Unlock',async b=>{
@@ -301,7 +379,7 @@
     closeWelcome();
     root.remove();
     c.monitor();
-    await modules(['history','reports','budgets','insights','monthly','ledger-views','viewer','report-pdf','diagnostics','receipts','reminders']);
+    await modules(['history','reports','budgets','insights','monthly','ledger-views','viewer','report-reader','report-pdf','diagnostics','receipts','reminders','warranty-data','warranties']);
     await script('/js/settings.js');
     await script('/js/copies.js');
     await script('/js/app.js');

@@ -86,7 +86,7 @@
     return list.sort((a,b)=>b.amount-a.amount);
   }
 
-  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask,categoryLink,categoryName}){
+  function create({state,icon,esc,number,money,unit,pickers,render,notify,amountError,ask,categoryLink,categoryName,commitRecord}){
     const store=window.CentletStore;
     const currentMonth=()=>store.localDate().slice(0,7);
     const monthName=m=>store.parseDate(m+'-01').toLocaleString('en',{month:'long',year:'numeric'});
@@ -220,22 +220,11 @@
         warning.textContent=warning.hidden?'':`Category limits exceed the monthly budget by ${money(excess)}. You can still save.`;
       }
       async function submit(amount){
-        if(form.inert)return;
+        if(dialog.hasAttribute('data-saving'))return;
         if(state()!==ledger){error.textContent='Your records changed. Reopen this budget to continue.';return;}
         if(amount!==0&&!valid(amount)){error.textContent=amount>100000000000?'This amount exceeds the record limit.':amountError();field.focus();return;}
-        form.inert=true;
-        dialog.inert=true;
-        dialog.dataset.saving='';
-        try{
-          await window.CentletCloud.commit([],()=>store.update(next=>setLimit(next,id,month,form.elements.scope.value,amount)));
-        }catch{
-          delete dialog.dataset.saving;
-          dialog.inert=false;
-          form.inert=false;
-          error.textContent='Budget not confirmed. Check your connection and reload.';
-          return;
-        }
-        delete dialog.dataset.saving;
+        const scope=form.elements.scope.value;
+        if(!await commitRecord(dialog,[],next=>setLimit(next,id,month,scope,amount),undefined,amount===0?remove:null))return;
         const same=rule=>rule.categoryId===id&&rule.month===month;
         const before=(ledger.budgets||[]).filter(same);
         const saved=state();
@@ -251,7 +240,6 @@
           notify(amount?'Budget saved':'Budget removed',undo);
         });
       }
-      dialog.addEventListener('cancel',event=>{if(form.inert)event.preventDefault();});
       field.oninput=preview;
       form.onsubmit=e=>{e.preventDefault();const amount=read();submit(amount===0?NaN:amount);};
       const remove=form.querySelector('[data-remove-limit]');

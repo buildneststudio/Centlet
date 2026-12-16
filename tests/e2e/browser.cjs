@@ -109,6 +109,20 @@ async function checkCompactWelcome(browser){
   assert(await p.locator('.artwork').isHidden()&&await p.locator('[name=password]').isVisible(),'sign-in available without artwork');
   await click(p,'[data-go=signup]');
   await text(p,'Create your account');
+  await p.route('**/cloud-api/config',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),allowSignups:false}});
+  });
+  await p.reload();
+  await text(p,'Welcome back');
+  const closed=get(p,'[data-go=signup]');
+  assert(await closed.isDisabled()&&await closed.locator('svg').isVisible(),'locked sign-up tab');
+  await fill(p,'password','temporary');
+  await closed.focus();
+  await p.keyboard.press('Enter');
+  assert(await get(p,'#signup-closed').isVisible()&&await get(p,'[name=password]').inputValue()==='temporary','signup notice preserves sign-in inputs');
+  await click(p,'[data-go=reset]');
+  await text(p,'Reset password');
   await context.close();
 }
 async function setupChoice(p,id,value,search){
@@ -167,7 +181,7 @@ async function signup(p,a){
 }
 async function startEntry(p,a,description=a.desc,attach=true){
   await click(p,'.dock-add');await click(p,'[data-action=add-entry]');
-  await fill(p,'amount',a.price);await fill(p,'description',description);
+  await fill(p,'amount',a.price);await fill(p,'title',description);await fill(p,'description',description);
   assert(await get(p,'#entry-form [name=categoryId]').inputValue()==='','new expenses start without a category');
   await click(p,'#entry-form [data-choose-category]');
   await click(p,'.category-sheet [data-id=groceries]');
@@ -247,7 +261,7 @@ async function checkCategoryScroll(p){
     await last.evaluate(row=>{
       const list=row.closest('.budget-scroll,.legend');
       list.scrollTop=list.scrollHeight;
-      if(innerWidth<=900)window.scrollTo(0,row.getBoundingClientRect().bottom+scrollY-innerHeight*.64);
+      if(innerWidth<=900)row.closest('main').scrollBy(0,row.getBoundingClientRect().bottom-innerHeight*.64);
     });
     const position=()=>last.evaluate(row=>({scroll:row.closest('.budget-scroll,.legend').scrollTop,y:row.getBoundingClientRect().top}));
     const start=await position();
@@ -294,11 +308,21 @@ async function checkRowScale(p,selector){
     const font=s=>getComputedStyle(row.querySelector(s)).fontSize;
     const size=innerWidth<=900?'14px':'15px';
     const tile=row.querySelector('.entry-icon'),glyph=tile.querySelector('.icon');
-    return font('.entry-title,.label')===size&&font('.entry-amount,b')===size&&
-      font('.entry-meta,.share')==='12px'&&tile.offsetWidth===34&&tile.offsetHeight===34&&
+    return font('.entry-title,.label')===size&&font('.entry-amount,.legend-row b')===size&&
+      font('.entry-meta,.share,.group-count')==='12px'&&tile.offsetWidth===34&&tile.offsetHeight===34&&
       getComputedStyle(glyph).width==='19px'&&getComputedStyle(glyph).height==='19px';
   });
   assert(matches,'shared list typography and category icon size in '+selector);
+}
+async function selectReport(p,key){
+  if(await get(p,'.ins-switch').isVisible()){
+    await click(p,'.ins-switch');
+    assert(await get(p,'.report-sheet [aria-pressed=true]').getAttribute('data-value')===
+      await get(p,'.ins-tabs [aria-pressed=true]').getAttribute('data-report-tab'),'picker shows the active report');
+    await click(p,`.report-sheet [data-value="${key}"]`);
+    await p.waitForSelector('.report-sheet',{state:'detached'});
+  }else await click(p,`[data-report-tab="${key}"]`);
+  assert(await get(p,`[data-report-tab="${key}"]`).getAttribute('aria-pressed')==='true','switched to '+key);
 }
 async function checkNavigation(p){
   assert(await get(p,'.entry-row .cash-out').isVisible(),'outgoing transaction has a direction cue');
@@ -307,6 +331,12 @@ async function checkNavigation(p){
   await click(p,'.expand-report');
   await p.waitForSelector('.ins-plot rect:visible');
   assert(await get(p,'[data-report-tab=spend]').getAttribute('aria-pressed')==='true','Home opens the relevant report');
+  assert((await get(p,'#ins-period-trigger').innerText()).trim()==='This month'&&
+    (await get(p,'.ins-columns span:first-child').innerText())==='Day','reports start with a daily breakdown for this month');
+  assert(await p.locator('.ins-list .ins-row:not(.ins-columns)').evaluateAll(rows=>
+    rows.every(row=>Number(row.children[1].textContent)>0)),'daily spending list skips dates without entries');
+  assert(await get(p,'.ins-switch').isVisible()===(p.viewportSize().width<=850)&&
+    await get(p,'.ins-tabs').isVisible()===(p.viewportSize().width>850),'one report chooser per screen size');
   const report=get(p,'#dialog-root dialog[open]');
   const layout=await report.evaluate(el=>{
     const chart=el.querySelector('.ins-plot').getBoundingClientRect();
@@ -318,9 +348,9 @@ async function checkNavigation(p){
   assert(layout.beside===desktop,'report table placement adapts to screen width');
   const motion=selector=>get(p,selector).evaluate(el=>getComputedStyle(el).animationName);
   assert(await motion('.ins-plot rect:visible')==='ins-grow','spending bars animate on entry');
-  await click(p,'[data-report-tab=income]');
+  await selectReport(p,'income');
   assert(await motion('.ins-plot .ins-draw')==='ins-reveal','income charts draw on tab change');
-  await click(p,'[data-report-tab=flow]');
+  await selectReport(p,'flow');
   await p.waitForSelector('.ins-target .ins-node');
   assert(await motion('.ins-target svg')==='ins-reveal','cash flow ribbons animate');
   await p.emulateMedia({reducedMotion:'reduce'});
@@ -328,7 +358,7 @@ async function checkNavigation(p){
   await p.emulateMedia({reducedMotion:'no-preference'});
   assert(await get(p,'.ins-source').innerText().then(t=>t.includes('Shortfall')),'cash flow accounts for missing income');
   assert(await get(p,'.ins-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'report fits the viewport');
-  await click(p,'[data-report-tab=prices]');
+  await selectReport(p,'prices');
   await p.waitForSelector('.ins-empty');
   await click(p,'#dialog-root [data-close]');
   await p.waitForSelector('dialog[open]',{state:'detached'});
@@ -518,7 +548,7 @@ async function checkBudgets(p){
   await get(p,last).evaluate(row=>{
     const list=row.closest('.budget-scroll');
     list.scrollTop=list.scrollHeight;
-    if(innerWidth<=900)window.scrollTo(0,row.getBoundingClientRect().bottom+scrollY-innerHeight*.65);
+    if(innerWidth<=900)row.closest('main').scrollBy(0,row.getBoundingClientRect().bottom-innerHeight*.65);
   });
   const before=await position();
   assert(before.offset>0,'budget categories overflow');
@@ -551,7 +581,8 @@ async function checkBudgets(p){
   await click(p,'.period-options [data-value="12"]');
   await checkLayout();
   assert(await p.locator('.budget-table .budget-row:enabled').count()===0,'multi-month budget rows are read-only');
-  await click(p,'[data-report-tab=spend]');
+  await selectReport(p,'spend');
+  assert((await get(p,'#ins-period-trigger').innerText()).trim()==='12M','keep selected period between reports');
   assert(await get(p,'.ins-list .ins-row').isVisible()&&!await p.locator('.budget-row').count(),'spending rows restored after leaving budget');
   await p.keyboard.press('Escape');
   await p.waitForSelector('dialog[open]',{state:'detached'});
@@ -577,14 +608,55 @@ async function closed(p){
   await p.waitForURL(site+'closed.html');await text(p,'This tab is closed');
   assert(profiles.every(x=>!p.url().includes(x.email)),'closed');
 }
+async function checkListSearch(p,query){
+  const field=p.locator('main .ledger-controls .compact-search'),toggle=field.locator('[data-search-toggle]');
+  const input=field.getByRole('searchbox'),list=p.locator('main .entry-list');
+  const before=await list.boundingBox(),icon=await toggle.boundingBox(),count=await list.locator('.entry-row').count();
+  await toggle.click();
+  await field.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+  assert(await input.evaluate(el=>{
+    const panel=el.closest('.ledger-controls'),button=panel.querySelector('[data-search-toggle]');
+    const box=el.getBoundingClientRect(),close=panel.querySelector('[data-close-search]').getBoundingClientRect();
+    const head=getComputedStyle(panel.querySelector('.panel-header'));
+    return document.activeElement===el && getComputedStyle(el).outlineStyle==='none' &&
+      getComputedStyle(button).backgroundImage==='none' && button.getAttribute('aria-expanded')==='true' &&
+      close.left>=box.left && close.right<box.right && Math.abs(box.right-button.getBoundingClientRect().right)<2 &&
+      (innerWidth>900 ? box.width<=268&&head.opacity==='1' : head.opacity==='0');
+  }),'inline search has focus, integrated controls and the right heading state');
+  assert(Math.abs((await toggle.boundingBox()).x-icon.x)<1 && Math.abs((await list.boundingBox()).y-before.y)<1,
+    'expansion keeps the magnifier and rows in place');
+  await input.fill('missing item 327');
+  assert(await list.locator('.empty').isVisible(),'empty search results');
+  await input.fill(query);
+  assert(await list.locator('.entry-row').count()>0,'matching search results');
+  await field.locator('[data-close-search]').click();
+  assert(await toggle.getAttribute('aria-expanded')==='false' && await list.locator('.entry-row').count()===count &&
+    await toggle.evaluate(el=>el===document.activeElement),'close clears the search and restores focus and records');
+}
 async function checkExpenseViews(p){
-  const view=p.getByRole('group',{name:'Expense view'});
+  const view=p.getByRole('group',{name:'Transaction view'});
   const byDate=view.getByRole('button',{name:'List by date'});
   const grouped=view.getByRole('button',{name:'Group by category'});
   const total=()=>get(p,'.ledger-panel .unit').innerText();
   const before=await total();
   assert(await byDate.getAttribute('aria-pressed')==='true','date order by default');
   await checkRowScale(p,'.ledger-panel .entry-row');
+  assert(await p.locator('.ledger-columns > span').count()===4&&!await p.locator('.coverage:visible').count(),
+    'no coverage column for a month containing only a loan payment');
+  assert(await p.locator('[data-group=expense-view]').evaluate(el=>{
+    const glass=getComputedStyle(el).backgroundImage;
+    return glass.includes('gradient')&&glass===getComputedStyle(document.querySelector('.tool-button')).backgroundImage;
+  }),'the view selector and actions share the same glass');
+  const day=p.locator('.day-heading'),payment=p.locator('.day-entries .entry-row');
+  assert(await day.count()===1 && (await day.innerText()).includes('120.00'),'daily total includes the outgoing repayment once');
+  assert(await day.evaluate(el=>!el.matches('button,[aria-expanded]')&&el.tabIndex<0&&!el.querySelector('.icon')),
+    'a single payment has a static date and no collapse arrow');
+  const desktop=p.viewportSize();
+  await p.setViewportSize({width:390,height:844});
+  assert(!await day.isVisible() && await payment.isVisible() && await payment.locator('.entry-amount .entry-meta').isVisible(),
+    'phone keeps individual dates for single entries');
+  await p.setViewportSize(desktop);
+  await checkListSearch(p,'Car financing');
   await grouped.press('Enter');
   const header=p.locator('main .group-heading').filter({hasText:'Debt payments'});
   await checkRowScale(p,'main .group-heading');
@@ -604,21 +676,31 @@ async function checkExpenseViews(p){
   assert(await get(p,'#activity-search').inputValue()==='Car financing','search survives a view change');
   await get(p,'#activity-search').press('Escape');
   assert(await total()===before && await grouped.getAttribute('aria-pressed')==='false','return to date order');
+  await p.setViewportSize({width:320,height:700});
+  await checkListSearch(p,'Car financing');
+  await click(p,'main [data-search-toggle]');
+  await grouped.click();
+  assert(await header.isVisible() && await get(p,'main [data-search-toggle]').getAttribute('aria-expanded')==='false',
+    'an empty search does not move the mobile view switch before the tap completes');
+  await byDate.click();
+  await p.setViewportSize(desktop);
 }
 async function checkPageScroll(p){
   const panel=p.locator('main > .list-panel');
   const list=panel.locator('.entry-list');
-  assert(await list.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollHeight>innerHeight),
-    'long list grows with the page');
+  assert(await list.evaluate(el=>el.scrollHeight>el.clientHeight+1&&el.scrollHeight>innerHeight),
+    'long records scroll inside the list');
   const {width,height}=p.viewportSize();
+  const pinned=await panel.locator('.ledger-controls').boundingBox();
   for(const x of [width/2,4]){
-    const before=await p.evaluate(()=>scrollY);
+    const before=await list.evaluate(el=>el.scrollTop);
     await p.mouse.move(x,height*.55);
     await p.mouse.wheel(0,340);
-    await p.waitForFunction(y=>scrollY>y+200,before);
-    assert(await list.evaluate(el=>el.scrollTop===0),'rows and outer margin scroll the same document');
+    await p.waitForFunction(y=>document.querySelector('main > .list-panel > .entry-list').scrollTop>y+200,before);
+    assert(await p.evaluate(()=>scrollY===0&&document.querySelector('main').scrollTop===0)&&
+      (await panel.locator('.ledger-controls').boundingBox()).y===pinned.y,'rows and gutter scroll without shifting controls');
   }
-  await p.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await list.evaluate(el=>el.scrollTo(0,el.scrollHeight));
   await pause(150);
   assert(await panel.evaluate(el=>{
     const dock=document.querySelector('.dock').getBoundingClientRect();
@@ -648,7 +730,32 @@ async function checkLongLists(p,go,save){
   assert(await p.locator('.activity-panel .entry-row').count()>=129,'expanded Home uses one continuous list');
   await go('expenses');
   await checkPageScroll(p);
+  assert(await p.locator('main .scroll-surface').evaluate(el=>
+    !el.classList.contains('has-after')&&el.classList.contains('has-before')&&getComputedStyle(el).maskImage.includes('gradient')),
+    'top edge fades and bottom edge clears for the final row');
   await click(p,'main [data-search-toggle]');await get(p,'#activity-search').fill('Market');
+  const mobile=p.viewportSize();
+  await p.setViewportSize({width:1366,height:850});
+  assert(await p.locator('.day-total').count()===1 && (await get(p,'.day-total').innerText()).includes('211.56'),
+    'daily subtotal covers all 129 matching entries and excludes other purchases');
+  const day=p.locator('.day-toggle'),payment=p.locator('.day-entries .entry-row').first();
+  const total=()=>get(p,'.ledger-panel .unit').innerText();
+  const beforeCollapse=await total();
+  await day.press('Enter');
+  assert(!await payment.isVisible() && await total()===beforeCollapse,'collapsing a day preserves the monthly total');
+  await p.setViewportSize(mobile);
+  assert(!await day.isVisible() && await payment.isVisible(),'phone shows entries even when the desktop group is collapsed');
+  await p.setViewportSize({width:1366,height:850});
+  assert(!await payment.isVisible(),'desktop restores the collapsed date');
+  await day.press('Space');
+  assert(await payment.isVisible(),'expand the date with the keyboard');
+  await p.locator('main .scroll-surface').evaluate(el=>el.scrollTo(0,650));
+  await pause(150);
+  assert(await get(p,'.day-toggle').evaluate(el=>{
+    const y=el.getBoundingClientRect().top-document.querySelector('.ledger-controls').getBoundingClientRect().bottom;
+    return y>=0 && y<16;
+  }),'date stays pinned below the open search controls');
+  await p.setViewportSize(mobile);
   await click(p,'[aria-label="Group by category"]');await click(p,'.group-heading[data-id=groceries]');
   const entries=p.locator('.focus-list .payment-row'),row=entries.nth(118);
   assert(await entries.count()===129&&!await p.locator('main .list-pages').count(),'continuous category list');
@@ -672,7 +779,9 @@ async function checkLongLists(p,go,save){
   assert(await entries.count()===129,'ordinary expense deletion can be undone');
   await click(p,'[data-action=category-back]');
   assert(await get(p,'#activity-search').inputValue()==='Market','return to filtered groups');
-  await go('overview');await click(p,'.expand-report');await click(p,'[data-report-tab=prices]');
+  await go('overview');await click(p,'.expand-report');await selectReport(p,'prices');
+  assert(!await p.locator('.ins-key .forecast').count()&&!(await get(p,'.ins-total').innerText()).includes('12 months'),
+    'next month’s renewal stays out of this month’s price history');
   await click(p,'#ins-period-trigger');await click(p,'.period-options [data-value=all]');
   await click(p,'[data-turn="1"]');
   const pageNumber=()=>p.locator('.ins-pages span').textContent();
@@ -686,14 +795,146 @@ async function checkLongLists(p,go,save){
   await click(p,'.report-pdf');await p.waitForSelector('.viewer-paper canvas');
   await click(p,'.report-option .switch');
   await p.waitForSelector('.viewer-paper canvas');
-  assert(await p.locator('.paper-pages span').count()===1,'appendix adds detail pages');
-  await checkPdfIcon(p,'.file-viewer [data-download]');
+  assert(await get(p,'#reader-title').innerText()==='Filtered report'&&
+    await p.locator('.reader-pages .viewer-paper').count()>1,'selected subscription has its own appendix');
+  await click(p,'.file-viewer [data-tool=share]');
+  assert(await p.getByRole('link',{name:'Download PDF'}).isVisible(),'PDF available from Share');
   const [download]=await Promise.all([p.waitForEvent('download'),click(p,'.file-viewer [data-download]')]);
   const stream=await download.createReadStream(),chunks=[];
   for await(const chunk of stream)chunks.push(chunk);
   assert(Buffer.concat(chunks).subarray(0,5).toString()==='%PDF-','download contains a PDF');
   await p.keyboard.press('Escape');await p.waitForSelector('.file-viewer',{state:'detached'});
   await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+}
+async function checkWarranties(p,go,save){
+  const choose=async(selector,value)=>{
+    await click(p,selector);
+    await click(p,'.option-sheet [data-value="'+value+'"]');
+    await p.waitForSelector('.option-sheet',{state:'detached'});
+  };
+  const close=async selector=>{
+    await p.keyboard.press('Escape');await p.waitForSelector(selector,{state:'detached'});
+  };
+  await go('expenses');
+  await click(p,'.dock-add');
+  assert(!await get(p,'#track-warranty').isChecked(),'ordinary expense starts with coverage off');
+  await fill(p,'amount','899');await fill(p,'title','Coffee machine');
+  await fill(p,'description','Kitchen purchase');
+  await click(p,'[data-choose-category]');await click(p,'.category-sheet [data-id=shopping]');
+  await p.waitForSelector('.category-sheet',{state:'detached'});
+  await click(p,'.warranty-switch');
+  assert(await get(p,'#w-item').inputValue()==='Coffee machine'&&await get(p,'#wLead').inputValue()==='0','warranty uses item title with alerts off');
+  await fill(p,'wSeller','City Appliances');
+  await choose('#wMonths-trigger',24);await choose('#wLead-trigger',30);
+  assert(await p.evaluate(()=>document.querySelector('#wExpiry').value===window.CentletStore.addMonths(document.querySelector('#entry-date').value,24)),'expiry follows the expense date');
+  await get(p,'#receipt-files').setInputFiles({name:'machine-invoice.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+  let resume,requests=0;
+  const hold=new Promise(resolve=>resume=resolve);
+  const delay=async route=>{requests++;await hold;await route.continue();};
+  await p.route('**/cloud-api/save',delay);
+  const action=get(p,'#entry-form [type=submit]');
+  const size=await action.evaluate(b=>[b.offsetWidth,b.offsetHeight]);
+  const saving=save();
+  try{
+    await p.waitForSelector('dialog[data-saving] [type=submit][data-save-phase] .save-indicator svg');
+    await p.waitForFunction(()=>/^(Uploading|Saving)/.test(document.querySelector('dialog[data-saving] > .save-status[role=status]')?.textContent));
+    assert(await action.evaluate((b,[width,height])=>b.offsetWidth===width&&b.offsetHeight===height&&
+      b.dataset.savePhase!=='saved'&&getComputedStyle(b).opacity==='1',size),'save ring keeps the button size and waits for confirmation');
+    assert(!await p.locator('dialog progress,dialog .record-progress').count()&&!await get(p,'#sync').isVisible(),'one in-button indicator without a popup');
+    await p.keyboard.press('Escape');
+    await get(p,'#entry-form').evaluate(form=>{form.requestSubmit();form.requestSubmit();});
+    assert(await p.locator('dialog[open][data-saving] .dialog-content[inert][aria-busy=true]').count()===1&&
+      !await p.locator('dialog[open] :is(input,button,textarea,select):enabled').count(),'all attachment controls locked until confirmation');
+    resume();
+    await p.waitForSelector('#entry-form [data-save-phase=saved] .save-indicator path');
+  }finally{resume();await saving;await p.unroute('**/cloud-api/save',delay);}
+  assert(requests===1,'repeat submits during upload send only one save');
+  await click(p,'[data-action=expense-tab][data-tab=warranties]');
+  await click(p,'main [data-search-toggle]');await get(p,'#warranty-search').fill('machine-invoice');
+  await click(p,'.warranty-row');await click(p,'[data-receipt]');
+  await p.waitForSelector('.file-viewer img');await close('.file-viewer');
+  await click(p,'[data-log-claim]');await fill(p,'reference','CM-473');
+  await choose('#claimStatus-trigger','In progress');await save();
+  assert(await get(p,'#warranty-search').inputValue()==='machine-invoice','claim keeps original search');
+  await p.reload();await ready(p);
+  await click(p,'[data-status=claims]');await click(p,'main [data-search-toggle]');await get(p,'#warranty-search').fill('CM-473');
+  assert(await p.locator('.warranty-results .entry-row').count()===1,'claim reference finds the purchase after refresh');
+  await go('overview');await click(p,'[data-action=previous-month]');
+  await click(p,'.pip[data-index="3"]');
+  assert(await get(p,'.dial-copy strong').innerText()==='1','coverage is current even on an older Home month');
+  await click(p,'[data-action=all-warranties]');
+  assert(!await get(p,'#ins-period-trigger').isVisible(),'coverage report uses today across all purchases');
+  await click(p,'[data-warranty-mail]');await text(p,'Coffee machine');await close('.warranty-mail');
+  await click(p,'.warranty-report .warranty-row');await click(p,'[data-edit-expense]');
+  assert(await get(p,'#entry-title').inputValue()==='Coffee machine'&&await get(p,'#entry-description').inputValue()==='Kitchen purchase','saved name and notes are independent');
+  await click(p,'#wExpiry-trigger');await click(p,'.date-sheet [data-today]');
+  await p.waitForSelector('.date-sheet',{state:'detached'});
+  assert(await get(p,'#wMonths').inputValue()==='0','manual change uses custom expiry');
+  await choose('#wLead-trigger',0);
+  await click(p,'#entry-form [type=submit]');await p.waitForSelector('#entry-form',{state:'detached'});
+  await p.waitForSelector('.warranty-report .w-soon');
+  await selectReport(p,'spend');
+  assert(await get(p,'#ins-period-trigger').isVisible(),'period restored on returning to spending');
+  await close('.insights');
+  assert(await p.evaluate(()=>{
+    const items=window.CentletStore.get().transactions.filter(t=>t.warranty);
+    return items.length===1&&items[0].warranty.claim.status==='In progress'&&items[0].attachments.length===1&&items[0].amount===89900;
+  }),'single expense with claim and original attachment after editing from reports');
+}
+async function checkLinkedDebts(p,go,save,metrics){
+  const openLoan=async()=>{
+    await go('debts');
+    await click(p,'[data-action=debt-direction][data-tab=owed]');
+    await click(p,'.debt-row');
+    await click(p,'[data-action=edit-plan]');
+  };
+  const lent='.expense-row[data-action=debt-detail]';
+  await openLoan();
+  assert(!await get(p,'#record-lending').isChecked()&&!await get(p,'label[for=track-warranty]').isVisible(),
+    'an existing receivable never posts principal automatically');
+  await click(p,'label[for=record-lending]');await save();
+  await go('overview');await metrics('960.00','760.00');
+  await go('expenses');await p.reload();await ready(p);
+  assert(await p.locator(lent).count()===1&&await p.locator(lent+' .cash-out').count()===1,'linked principal once after reload');
+  await click(p,lent);await click(p,'[data-action=edit-plan]');await fill(p,'original','210');await save();
+  await click(p,'[data-action=record-back]');
+  assert(await p.locator(lent).count()===1&&(await get(p,lent).innerText()).includes('210.00'),'editing a loan updates the original outflow');
+  await click(p,'[data-action=filter-category]');await click(p,'.category-sheet [data-tab=personal]');
+  assert(await p.locator(lent).count()===0&&await p.locator('.expense-row').count()===1,'personal source excludes linked debts');
+  await openLoan();await click(p,'label[for=record-lending]');await save();
+  await go('overview');await metrics('960.00','960.00');
+
+  await go('debts');await click(p,'[data-action=debt-direction][data-tab=owe]');
+  await click(p,'.dock-add');await fill(p,'name','Time store');await fill(p,'original','300');
+  await click(p,'[data-plan=fixed]');await fill(p,'installment','150');
+  await click(p,'#debt-date-trigger');await click(p,'[data-today]');
+  await p.waitForSelector('.date-sheet',{state:'detached'});
+  await click(p,'label[for=track-warranty]');await fill(p,'wItem','Watch');
+  assert((await get(p,'#debt-start-date-trigger').getAttribute('aria-label')).startsWith('Purchase date')&&
+    !await get(p,'label[for=record-lending]').isVisible(),'financed items start coverage on the purchase date');
+  await get(p,'#receipt-files').setInputFiles({name:'watch.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
+  await save();await go('overview');await metrics('960.00','960.00');
+  await go('debts');await p.locator('.debt-row').filter({hasText:'Time store'}).click();
+  for(let i=0;i<2;i++){
+    await click(p,'[data-record-payment]');await fill(p,'amount','150');await save();
+  }
+  await click(p,'.plan-warranty');await click(p,'[data-log-claim]');await fill(p,'reference','WATCH-001');await save();
+  await go('overview');await metrics('960.00','660.00');
+  await go('expenses');await p.reload();await ready(p);
+  assert(await p.locator('.expense-row .coverage.active').count()===2,'two installments link to the warranty');
+  await click(p,'[data-tab=category]');
+  assert(await p.locator('.group-heading[data-flow=expense] [aria-label="1 warranty"]').count()===1,'a group counts each covered purchase once');
+  await click(p,'[data-tab=warranties]');
+  assert(await p.locator('.warranty-row').count()===1,'settled item stays in coverage once');
+  await click(p,'.warranty-row');await text(p,'watch.png');
+  assert((await get(p,'.warranty-claim').innerText()).includes('WATCH-001'),'claim and proof of purchase survive a refresh');
+  await click(p,'[data-edit-expense]');assert(await get(p,'#w-item').inputValue()==='Watch','linked warranty reopens the debt editor');
+  await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+  await go('debts');await click(p,'[data-action=debt-tab][data-tab=settled]');
+  await p.locator('.debt-row').filter({hasText:'Time store'}).click();
+  await click(p,'[data-action=delete-plan]');await click(p,'[data-accept]');
+  await p.waitForSelector('dialog[open]',{state:'detached'});
+  await go('overview');await metrics('960.00','960.00');
 }
 async function checkPaymentFlows(browser){
   const ctx=await browser.newContext({viewport:{width:1366,height:850},hasTouch:true});
@@ -704,8 +945,12 @@ async function checkPaymentFlows(browser){
   p.on('console',m=>{if(['warning','error'].includes(m.type()))errors++});
   await signup(p,a);
   const go=async key=>{
+    const dock=await p.locator('.dock').elementHandle();
     await click(p,'.nav-link[data-page='+key+']');
-    await p.waitForSelector('.outgoing',{state:'detached'});
+    assert(await dock.evaluate(el=>el===document.querySelector('.dock') &&
+      document.querySelectorAll('main').length===1 && getComputedStyle(document.querySelector('main')).opacity==='1'),
+      'one dock and one opaque page on tab changes');
+    await dock.dispose();
   };
   const done=()=>p.waitForSelector('dialog[open]',{state:'detached'});
   const save=async()=>{await click(p,'dialog form [type=submit]');await done();await p.waitForSelector('#sync',{state:'hidden'});};
@@ -729,11 +974,14 @@ async function checkPaymentFlows(browser){
   await category('Salary');await click(p,'[data-type=expense]');
   assert(await get(p,'[name=categoryId]').inputValue()==='transport','expense draft kept');
   await click(p,'[data-type=income]');await save();
-  await p.reload();await ready(p);await text(p,'Salary');await metrics('900.00','900.00');
+  await p.reload();await ready(p);await text(p,'Salary');
+  assert(await p.locator('.ledger-panel .expense-row .cash-in').count()===1,'income stays in Transactions after save and reload');
+  await go('overview');await metrics('900.00','900.00');
   await row('Salary');assert((await get(p,'[data-choose-category]').innerText()).includes('Salary'),'income category saved');
   await p.keyboard.press('Escape');await done();
   await go('debts');await click(p,'.dock-add');
   await fill(p,'name','Car financing');await fill(p,'original','1000');await click(p,'[data-plan=fixed]');
+  await category('Transport');
   const today=await p.evaluate(()=>window.CentletStore.localDate());
   assert(await get(p,'[name=startDate]').inputValue()===today,'default start date');
   await fill(p,'installment','100');
@@ -741,11 +989,18 @@ async function checkPaymentFlows(browser){
   await row('Car financing');await text(p,'Debt date');await click(p,'[data-record-payment]');
   await fill(p,'amount','120');await save();await p.reload();await ready(p);
   assert((await get(p,'.debt-row .entry-amount').innerText()).includes('880.00'),'loan reduced');
+  assert((await get(p,'.day-total').innerText())==='Due · SAR 80.00',
+    'daily debt amount uses the partially paid installment');
+  assert(await get(p,'.debt-row .row-category').innerText()==='Transport'&&await p.locator('.debt-row .progress-early').count()===1,'assigned category and early progress after saving a payment');
   await go('expenses');await text(p,'Debt payment');
+  assert(await p.locator('main .day-total').count()===2&&(await get(p,'.ledger-panel .unit').innerText()).includes('780.00'),
+    'one mixed day shows separate incoming and outgoing subtotals and the correct remaining amount');
+  await click(p,'[data-action=expense-tab][data-tab=expense]');
   assert(await p.locator('main [data-action=edit-payment]').count()===1,'one outgoing payment');
   await checkExpenseViews(p);
   await click(p,'[data-action=filter-category]');await click(p,'.category-sheet [data-id=debt-payments]');
   await row('Car financing');await fill(p,'amount','100');await save();
+  assert((await get(p,'.day-total').innerText()).includes('100.00'),'edited repayment updates the day immediately');
   await go('overview');await metrics('900.00','800.00');
   await click(p,'.category-link[data-id=debt-payments]');
   assert(await get(p,'.category-focus .dial-copy strong').innerText()==='100.0%'&&
@@ -753,17 +1008,30 @@ async function checkPaymentFlows(browser){
   assert(await p.locator('.focus-list [data-action=edit-payment]').count()===1,'one payment in category details');
   await checkPdfIcon(p,'[data-action=budget-summary]');
   await click(p,'[data-action=budget-summary]');await p.waitForSelector('.viewer-paper canvas');
-  assert(await get(p,'.paper-pages [aria-current=page]').innerText()==='3','category PDF opens on the category page');
+  assert(await p.locator('.viewer-paper').count()===1&&
+    (await get(p,'.reader-meta').innerText()).includes('Debt payments'),'category export only contains selected activity');
   await p.keyboard.press('Escape');await done();
   await click(p,'[data-action=category-back]');await metrics('900.00','800.00');
   await checkPdfIcon(p,'.chart-pdf');
   await click(p,'.chart-pdf');
   await p.waitForSelector('.viewer-paper canvas');
-  assert(await p.locator('.paper-pages [aria-label^="Page "]').count()===4,'four monthly report pages');
+  assert(await p.locator('.reader-scroll').evaluate(el=>{
+    const head=el.previousElementSibling,y=head.getBoundingClientRect().top;
+    el.scrollTop=215;
+    const fixed=el.scrollTop===215&&head.getBoundingClientRect().top===y;
+    el.scrollTop=0;
+    return fixed;
+  }),'the report scrolls independently of Close and Share');
+  assert(await p.locator('.reader-pages .viewer-paper').count()===4&&!await p.locator('.viewer-footer').count(),'four continuous monthly report pages');
+  const paper=p.locator('.viewer-paper').first(),normal=(await paper.boundingBox()).width;
+  await paper.dblclick({position:{x:30,y:50}});
+  assert((await paper.boundingBox()).width>normal*2,'double click to read small print');
+  await p.keyboard.press('0');
   await click(p,'.viewer-paper [data-sheet="2"]');
   await p.waitForSelector('.viewer-paper canvas[aria-label*="Income"]');
   await p.keyboard.press('ArrowRight');
-  assert(await get(p,'.paper-pages [aria-current=page]').innerText()==='3','preview keyboard navigation');
+  assert(await get(p,'.viewer-paper[data-page="3"]').evaluate(el=>Math.abs(el.getBoundingClientRect().top-
+    document.querySelector('.reader-scroll').getBoundingClientRect().top-7)<2),'preview keyboard navigation');
   await p.keyboard.press('Escape');await done();
   // The debt, report and category sheets share the phone transition.
   await p.setViewportSize({width:393,height:852});
@@ -773,13 +1041,27 @@ async function checkPaymentFlows(browser){
   await nextPicker('#debt-start-date-trigger','.date-sheet');await click(p,'[data-today]');await save();
   await row('Travel advance');await click(p,'[data-record-payment]');await fill(p,'amount','60');await save();
   await go('overview');await p.reload();await ready(p);await metrics('960.00','860.00');
+  assert(await get(p,'.dashboard').evaluate(el=>{
+    const bounds=s=>el.querySelector(s).getBoundingClientRect();
+    const metrics=bounds('.metrics');
+    return metrics.top>=bounds('.pager').bottom&&metrics.bottom<=bounds('.legend').top&&metrics.bottom<=bounds('.month-insight').top;
+  }),'phone places income and remaining between the donut and its breakdown');
   assert(await p.locator('main [data-action=edit-payment]').count()===2,'both directions, once each');
   await click(p,'.expand-report');
   await nextPicker('#ins-period-trigger','.period-sheet');
-  await click(p,'.period-options [data-value="1"]');await p.waitForSelector('.period-sheet',{state:'detached'});
+  await click(p,'.period-options [data-value=current]');await p.waitForSelector('.period-sheet',{state:'detached'});
   await p.keyboard.press('Escape');await done();
   await go('expenses');
-  assert(await p.locator('main [data-action=edit-payment]').count()===1,'incoming payments excluded from expenses');
+  assert(await p.locator('main [data-action=edit-payment]').count()===2,'Transactions includes both payment directions');
+  await click(p,'[data-action=expense-tab][data-tab=income]');
+  assert(await p.locator('main [data-action=edit-payment] .cash-in').count()===1&&await p.locator('main .cash-out').count()===0,'Money in includes the repayment once');
+  await click(p,'[data-tab=category]');
+  await click(p,'.group-heading[data-flow=income][data-id=debt-payments]');
+  assert((await get(p,'.focus-amount').innerText()).includes('60.00 received')&&await p.locator('.category-focus [data-budget-id]').count()===0,'incoming debt group shows receipts only');
+  await click(p,'[data-action=category-back]');
+  await click(p,'[data-tab=date]');
+  await click(p,'[data-action=expense-tab][data-tab=expense]');
+  assert(await p.locator('main [data-action=edit-payment]').count()===1,'Money out includes only the outgoing payment');
   await click(p,'.dock-add');await nextPicker('[data-choose-category]','.category-sheet');
   await p.keyboard.press('Escape');await p.waitForSelector('.category-sheet',{state:'detached'});
   await p.keyboard.press('Escape');await done();
@@ -793,10 +1075,14 @@ async function checkPaymentFlows(browser){
   await p.reload();await ready(p);
   assert((await get(p,'.debt-row .entry-amount').innerText()).includes('1,000.00'),'undoing settlement restores open debt after reload');
   await go('overview');await metrics('960.00','960.00');
+  await checkLinkedDebts(p,go,save,metrics);
   await checkLongLists(p,go,save);
+  await checkWarranties(p,go,save);
   await p.evaluate(async()=>{
     const store=window.CentletStore,date=store.localDate();
     await window.CentletCloud.commit([],()=>store.update(s=>{
+      s.debts.push({id:store.id(),name:'Vehicle plan',direction:'owe',original:10000,installment:1000,
+        frequency:'monthly',payments:[],startDate:date,nextDue:date});
       for(let i=0;i<24;i++){
         s.subscriptions.push({id:store.id(),name:'Service '+i,frequency:'monthly',nextDue:store.addMonths(date,1),
           amount:1250,categoryId:'subscriptions',automatic:false,paused:false});
@@ -809,11 +1095,31 @@ async function checkPaymentFlows(browser){
   for(const page of ['subscriptions','debts']){
     await go(page);
     await checkRowScale(p,'main .entry-row');
+    const query=page==='subscriptions'?'Service ':'Loan ';
+    await checkListSearch(p,query);
+    const phone=p.viewportSize();
+    await p.setViewportSize({width:1024,height:768});
+    if(page==='debts'){
+      const mixed=p.locator('.day-toggle').filter({hasText:'Flexible · SAR 2,400.00'});
+      assert(await mixed.count()===1 && (await mixed.innerText()).includes('Due · SAR '),
+        'one date separates scheduled installments from flexible balances');
+    }
+    await checkListSearch(p,query);
+    await click(p,'main [data-search-toggle]');
+    await p.locator('.compact-search input').fill(query);
+    const day=p.locator('.day-toggle');
+    assert(await day.count()===1 && (await day.innerText()).includes(page==='subscriptions'?'300.00':'2,400.00'),
+      'one subtotal for matching records on the same day in '+page);
+    await day.press('Enter');
+    assert(!await p.locator('.day-entries .entry-row').first().isVisible(),'collapse the day in '+page);
+    await p.setViewportSize(phone);
+    assert(!await day.isVisible() && await p.locator('.plan-date').first().isVisible(),'phone retains individual dates in '+page);
+    await p.locator('.compact-search input').press('Escape');
     if(page==='subscriptions'){
       const viewport=p.viewportSize();
       await p.setViewportSize({width:320,height:700});
       assert(await p.locator('main .plan-row .entry-amount').first().evaluate(el=>{
-        const amount=document.createRange(),frequency=el.querySelector('.entry-meta');
+        const amount=document.createRange(),frequency=el.parentElement.querySelector('.row-frequency');
         amount.selectNodeContents(el.firstChild);
         return amount.getClientRects().length===1&&frequency.scrollWidth<=frequency.clientWidth;
       }),'narrow phone shows the whole subscription price on one line and frequency below');

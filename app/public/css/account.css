@@ -24,7 +24,6 @@
 .cloud-form .cloud-field+button.text-link{margin-top:-9px;margin-bottom:-5px;justify-self:end;min-height:30px}
 .cloud-form [type=submit]{min-height:48px;border-radius:25px;font-size:16px;font-weight:650;box-shadow:0 6px 16px #145ee529,inset 0 1px 2px #ffffff99}
 .cloud-form [type=submit]:hover{filter:brightness(1.08)}
-.cloud-form[aria-busy=true] [type=submit]{opacity:.7;cursor:wait}
 .cloud-field{display:block;min-width:0}
 .cloud-field :is(input,select){min-width:0;font-size:16px}
 .cloud-field .field-label{font-size:14px;margin-bottom:8px}
@@ -98,7 +97,7 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .cloud-field[data-rate][hidden],.cloud-help[data-rounding][hidden] {display:none}
 .currency-example {display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:space-between;color:var(--muted);font-size:14px}
 .currency-example strong {font-variant-numeric:tabular-nums;color:var(--text);overflow-wrap:anywhere}
-.cloud-form [type=submit]:disabled {opacity:.55;cursor:default}
+.cloud-form [type=submit]:disabled:not([data-save-phase]) {opacity:.55;cursor:default}
 .currency-flag {display:block;width:28px;height:21px;flex:none;background:url(/assets/currency-flags.webp) no-repeat;background-size:1500% 1100%;border-radius:4px;box-shadow:inset 0 0 0 1px #1729471f}
 #setting-currency-trigger .currency-flag {width:24px;height:18px}
 #setting-currency-trigger .currency-flag+span {flex:1}
@@ -135,7 +134,7 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .copies .field {display:block;margin:0;border:none;padding:0;background:none;min-width:0}
 .copies .btn-primary[data-copy=save] {width:100%;margin-bottom:8px}
 .copies .copy-status:not(:empty) {margin-top:12px;color:var(--blue);font-size:14px;font-weight:550;overflow-wrap:anywhere}
-.copies [inert],.copies button:disabled {opacity:.6}
+.copies [inert],.copies button:disabled:not([data-save-phase]) {opacity:.6}
 .copies .copy-list + p {margin-top:12px}
 @media(max-width:480px){
   .copy-buttons .btn,.copy-actions .btn {padding-inline:10px;font-size:13px}

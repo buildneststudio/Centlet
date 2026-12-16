@@ -1,10 +1,14 @@
 /* On-demand reports. One dialog, no separate navigation or cached account data. */
 'use strict';
 (() => {
-  const labels = {spend:'Spending', budget:'Budget', income:'Income', prices:'Subscriptions', debt:'Debt', flow:'Cash flow'};
+  const labels = {spend:'Spending', budget:'Budget', income:'Income', prices:'Subscriptions', debt:'Debt', flow:'Cash flow',warranties:'Warranties'};
+  const symbols = {spend:'wallet',budget:'target',income:'income',prices:'calendar',debt:'layers',flow:'trendUp',warranties:'shield'};
   const periodGroups = [
+    ['Month',[
+      ['current','This month','This month'],['1','Home month','1M']
+    ]],
     ['Rolling periods',[
-      ['1','Selected month','1M'],['3','Last 3 months','3M'],['6','Last 6 months','6M'],
+      ['3','Last 3 months','3M'],['6','Last 6 months','6M'],
       ['12','Last 12 months','12M'],['36','Last 3 years','3Y']
     ]],
     ['Calendar periods',[
@@ -172,12 +176,12 @@
     host.onpointerleave=host.onfocusout=()=>{hint.hidden=true;};
   }
 
-  window.CentletInsights=({state,month,chart,sliceId,budgets,monthly,budgetView,icon,esc,number,money,formatDate,openDialog,pickers,entryForm})=>{
+  window.CentletInsights=({state,month,chart,sliceId,budgets,monthly,warranties,budgetView,icon,esc,number,money,formatDate,openDialog,pickers,entryForm})=>{
     const store=window.CentletStore,reports=window.CentletReports;
     const today=store.localDate();
     const endOfMonth=store.addDays(store.addMonths(month+'-01',1),-1);
-    let tab=budgetView?'budget':['spend','prices','debt'][chart],period=budgetView?'1':'12',page=0,pageSize=10;
-    let chosenPeriod=false;
+    let tab=budgetView?'budget':['spend','prices','debt','warranties'][chart],period='current',page=0,pageSize=10;
+    const coverage=warranties.newFilter(chart===3&&sliceId?sliceId:'all');
     let start,end,excludeCurrent=false;
     let category=chart===0?sliceId||'':'',plan=chart===1?sliceId||'':'';
     let activeRows=[],renderRow,spec,history,ledger,scale;
@@ -195,19 +199,22 @@
     const binLabel=date=>date.length===4?date:date.length===7?monthText(date+'-01'):formatDate(date);
     function periodLabel(key,{start:first,end:last}){
       if(key==='custom'||key==='all') return formatDate(first)+' – '+formatDate(last);
-      if(key==='1')return monthText(first);
+      if(key==='current'||key==='1')return monthText(first);
       if(key==='ytd')return '1 Jan – '+dayMonth.format(store.parseDate(last))+' '+last.slice(0,4);
       const from=first.slice(0,4)===last.slice(0,4)?shortMonth.format(store.parseDate(first)):monthText(first);
       return from+' – '+monthText(last);
     }
-    const preset=key=>reports.periodRange(key,month,today,excludeCurrent);
+    const preset=key=>key==='current'?reports.periodRange('1',today.slice(0,7),today):reports.periodRange(key,month,today,excludeCurrent);
     function range(){
       if(period==='custom')return;
       if(period!=='all'){({start,end}=preset(period));return;}
       start=month+'-01'; end=endOfMonth;
       const include=date=>{if(date<start)start=date;if(date>end)end=date;};
       for(const tx of ledger.transactions)include(tx.date);
-      for(const debt of ledger.debts) for(const p of debt.payments)include(p.date);
+      for(const debt of ledger.debts){
+        if(debt.direction==='owed'&&debt.recordLending)include(debt.startDate);
+        for(const p of debt.payments)include(p.date);
+      }
       if(tab==='budget')for(const rule of ledger.budgets||[]){
         include(rule.month+'-01');
         include(store.addDays(store.addMonths(rule.month+'-01',1),-1));
@@ -227,7 +234,7 @@
         :'Turn on to end the period in '+prior+'.';
       const preview=key=>key==='all'?'All records':key==='custom'?'':periodLabel(key,preset(key));
       const groups=periodGroups.map(([group,rows])=>`<section><h3>${group}</h3>
-        ${rows.map(([key,label])=>`<button type="button" data-value="${key}" aria-pressed="${key===period}">
+        ${rows.filter(([key])=>key!=='1'||month!==current).map(([key,label])=>`<button type="button" data-value="${key}" aria-pressed="${key===period}">
           <span>${label}</span><span class="period-dates">${preview(key)}</span>
           ${key===period?icon('check'):key==='custom'?icon('right'):''}</button>`).join('')}</section>`).join('');
       const toggle=window.CentletCloud.switchButton('Exclude current month',canExclude && excludeCurrent,
@@ -260,15 +267,19 @@
       for(const tx of ledger.transactions){
         if(tx.subscriptionId && !names.has(tx.subscriptionId))names.set(tx.subscriptionId,(tx.description||'Subscription')+' (former)');
       }
-      if(!names.size) return title('Price history')+empty('Your price history will appear here when you add a subscription.');
+      if(!names.size) return title('Subscriptions')+empty('Your price history will appear here when you add a subscription.');
       if(!names.has(plan))plan=names.keys().next().value;
       history=reports.priceHistory(ledger,plan,start,end,today);
-      const {paid,review,projected,change,annual,total,first,last}=history;
+      const {paid,review,change,annual,total,first,last}=history;
+      // The longer price-history views include a look-ahead beyond the chart period.
+      const oneMonth=start.slice(0,7)===end.slice(0,7);
+      const projected=oneMonth?history.projected.filter(row=>row.date<=end):history.projected;
       const sub=history.plan;
       const options=select('plan','Subscription',[...names],plan);
       const comparison=change===null?'':`<span class="ins-delta" title="Change from the first payment in this period">${change>0?'+':''}${Number(change.toFixed(1))}%</span>`;
       const price=last??sub?.amount;
-      const header=`<div class="ins-price"><div>${options}<small>${last?'Last payment':sub?'Plan amount':'Former subscription'} · ${esc(ledger.currency)}</small></div>
+      const header=`<h3 class="ins-price-title">Subscriptions</h3>
+        <div class="ins-price"><div>${options}<small>${last?'Last payment':sub?'Plan amount':'Former subscription'} · ${esc(ledger.currency)}</small></div>
         <div><strong>${price==null?'—':number(price)}</strong>${comparison}</div></div>`;
       const actual=paid.map((tx,i)=>({date:tx.date,amount:tx.amount,i}));
       const bins=[...actual,...projected].sort((a,b)=>a.date.localeCompare(b.date));
@@ -280,12 +291,16 @@
         series:[{name:'Recorded payments',key:'amount',color:green,rows:actual},
           {name:'Projected renewals',key:'amount',color:green,rows:projected,projected:true,
            from:actual.at(-1)?.date<=projected[0]?.date?actual.at(-1):null}]};
-      const summary=paid.length?`<div class="ins-stats">${metric('First payment',first)}${metric('Lowest',paid.reduce((n,t)=>Math.min(n,t.amount),first))}${metric('Highest',paid.reduce((n,t)=>Math.max(n,t.amount),first))}</div>`:'';
-      const forecast=sub&&!sub.paused&&sub.nextDue?`<span>Next 12 months from today <b>${money(annual)}</b></span>`:'';
+      const summary=paid.length>1?`<div class="ins-stats">${metric('First payment',first)}${metric('Lowest',paid.reduce((n,t)=>Math.min(n,t.amount),first))}${metric('Highest',paid.reduce((n,t)=>Math.max(n,t.amount),first))}</div>`:'';
+      const forecast=oneMonth
+        ?(projected.length?`<span>Upcoming <b>${money(projected.reduce((n,t)=>n+t.amount,0))}</b></span>`:'')
+        :sub&&!sub.paused&&sub.nextDue?`<span>Next 12 months from today <b>${money(annual)}</b></span>`:'';
       const rows=[...paid,...review].sort((a,b)=>a.date.localeCompare(b.date)).reverse();
       const records=rows.map(tx=>({cells:[formatDate(tx.date),tx.automatic&&!tx.confirmed?'Review':'Paid',number(tx.amount)],tx}));
-      const projections=projected.length?`<p class="ins-note">Dotted renewals use the current plan amount of ${money(sub.amount)} through ${formatDate(projected.at(-1).date)}.</p>`:'';
-      const overview=header+(bins.length?chartShell():empty('No confirmed payments or upcoming renewals in this period.'))+projections+summary+
+      const projections=projected.length===1?`<p class="ins-note">Next renewal · ${formatDate(projected[0].date)}</p>`:
+        projected.length?`<p class="ins-note">Dotted renewals use the current plan amount of ${money(sub.amount)} through ${formatDate(projected.at(-1).date)}.</p>`:'';
+      const chart=bins.length>1?chartShell():bins.length?'':empty('No confirmed payments or upcoming renewals in this period.');
+      const overview=header+chart+projections+summary+
         `<div class="ins-total"><span>Total paid <b>${money(total)}</b></span>${forecast}</div>`;
       return layout(overview,records,'Payment date|Status|Amount');
     }
@@ -337,7 +352,9 @@
         cols='|Income|Spending';
       }
       const hasData=spending?spent:debt?paid+received:income+spent;
-      const rows=bins.slice().reverse().map(row=>({cells:[binLabel(row.date),...(spending?[row.count,number(row.spending)]:spec.series.map(s=>number(row[s.key])))]}));
+      // Keep the full calendar axis, but lead the daily list with actual activity.
+      const rows=bins.filter(row=>unit!=='day'||spec.series.some(s=>row[s.key]))
+        .reverse().map(row=>({cells:[binLabel(row.date),...(spending?[row.count,number(row.spending)]:spec.series.map(s=>number(row[s.key])))]}));
       const balances=debt?`<div class="ins-total"><span>Currently owed <b>${money(outstanding)}</b></span><span>Owed to me now <b>${money(receivable)}</b></span></div>`:'';
       const categoryNote=spending&&category?'<p class="ins-note">Each point is total spending in this category for the '+unit+'.</p>':'';
       return layout(header+(hasData?chartShell()+categoryNote:empty('No entries in this period.'))+balances,hasData?rows:[],periodName+cols);
@@ -347,7 +364,8 @@
       ledger=state();
       scale=10**window.CentletCurrencies.money(ledger.currency).places;
       range();
-      const tabs=Object.entries(labels).filter(([id])=>id!=='budget'||ledger.budgetEnabled).map(([id,label])=>`<button type="button" data-report-tab="${id}">${label}</button>`).join('');
+      const options=Object.entries(labels).filter(([id])=>id!=='budget'||ledger.budgetEnabled);
+      const tabs=options.map(([id,label])=>`<button type="button" data-report-tab="${id}">${label}</button>`).join('');
       const date=(id,name,value)=>`<div><label for="ins-${id}">${name}</label><input type="date" id="ins-${id}" value="${value}" required></div>`;
       openDialog('Reports',`<div class="insights">
         <div class="ins-period">${icon('calendar')}<button type="button" class="choice-field select-trigger"
@@ -358,14 +376,44 @@
         const panel=dialog.querySelector('.insights').closest('.dialog-content');
         const find=s=>panel.querySelector(s);
         const heading=find('.dialog-head h2');
-        heading.insertAdjacentHTML('beforeend','<small aria-live="polite"></small>');
+        heading.innerHTML=`<span class="ins-title">Reports</span>
+          <button type="button" class="ins-switch" aria-haspopup="dialog" aria-expanded="false">Reports${icon('down')}</button>
+          <small aria-live="polite"></small>`;
+        const switcher=find('.ins-switch');
+        function selectReport(key){
+          if(tab===key)return;
+          tab=key;
+          range();page=0;draw();
+        }
+        switcher.onclick=()=>{
+          const choices=options.map(([id,label])=>`<button type="button" data-value="${id}" aria-pressed="${tab===id}">
+            <span class="entry-icon" style="--tint:var(--blue)">${icon(symbols[id])}</span>
+            <span>${label}</span>${tab===id?icon('check'):''}</button>`).join('');
+          const picker=pickers.panel('Choose report',`<div class="choice-list">${choices}</div>`,'option-sheet report-sheet',switcher);
+          const buttons=[...picker.querySelectorAll('[data-value]')];
+          for(const button of buttons)button.onclick=()=>{
+            pickers.dismiss(picker);
+            selectReport(button.dataset.value);
+          };
+          pickers.navigate(picker,buttons);
+        };
         const pdf=document.createElement('button');
         pdf.type='button';
         pdf.className='icon-button pdf-button report-pdf';
         pdf.title='View PDF for this period';
         pdf.setAttribute('aria-label','View PDF');
         pdf.innerHTML=icon('pdf');
-        pdf.onclick=()=>monthly.preview(start.slice(0,7),1,start,end);
+        pdf.onclick=()=>{
+          let scope=null;
+          if(tab==='spend'&&category){
+            const entries=Array.from(reports.cashEntries(ledger,start,end))
+              .filter(t=>t.type==='expense'&&t.categoryId===category);
+            scope={name:find('#ins-category').selectedOptions[0].textContent,entries};
+          }else if(tab==='prices'&&plan){
+            scope={name:find('#ins-plan')?.selectedOptions[0]?.textContent||'Subscription',entries:history?.paid||[]};
+          }
+          monthly.preview(start.slice(0,7),1,start,end,scope);
+        };
         heading.after(find('.ins-dates'),pdf,find('.ins-period'));
         const body=find('.ins-body'),bar=find('.ins-tabs');
         let observer;
@@ -400,6 +448,7 @@
           }
         }
         function alignSelection(){
+          if(!bar.clientWidth)return;
           const selected=bar.querySelector('[aria-pressed=true]');
           bar.style.setProperty('--tab-x',selected.offsetLeft+'px');
           bar.style.setProperty('--tab-width',selected.offsetWidth+'px');
@@ -413,16 +462,27 @@
         function draw(){
           observer?.disconnect();
           spec=null;
-          heading.querySelector('small').textContent=periodLabel(period,{start,end});
+          const current=tab==='warranties';
+          heading.querySelector('small').textContent=current?'Today · All purchase dates':periodLabel(period,{start,end});
           const {short,label}=periods.get(period);
-          trigger.querySelector('span').textContent=tab==='budget'&&period==='1'?(month===today.slice(0,7)?'This month':'Selected month'):short;
+          switcher.setAttribute('aria-label','Choose report, '+labels[tab]);
+          trigger.querySelector('span').textContent=short;
           trigger.setAttribute('aria-label','Report period, '+label);
-          find('.ins-dates').hidden=period!=='custom';
+          find('.ins-period').hidden=current;
+          find('.ins-dates').hidden=current||period!=='custom';
           for(const b of bar.children)b.setAttribute('aria-pressed',String(b.dataset.reportTab===tab));
           alignSelection();
           const valid=start && end && start<=end;
-          pdf.hidden=!valid;
+          pdf.hidden=current||!valid;
+          if(current){
+            body.innerHTML=warranties.reportView(coverage);
+            body.scrollTop=0;
+            warranties.bindBrowser(body,coverage);
+            return;
+          }
           body.innerHTML=`<section>${!valid?empty('Choose a start date on or before the end date.'):tab==='prices'?prices():tab==='budget'?budgetReport():totals()}</section>`;
+          pdf.title=tab==='spend'&&category||tab==='prices'&&plan?'View filtered PDF':'View full financial PDF';
+          pdf.setAttribute('aria-label',pdf.title);
           body.scrollTop=0;
           pickers.bindSelects(body);
           const table=find('.ins-list'),host=find('.ins-plot');
@@ -446,20 +506,18 @@
             redraw();
           }
         }
+        find('.insights').addEventListener('payment-return',()=>{
+          if(ledger===state())return;
+          const scroll=body.scrollTop,list=find('.warranty-results')?.scrollTop;
+          ledger=state();draw();
+          body.scrollTop=scroll;
+          if(list)find('.warranty-results').scrollTop=list;
+        });
         function details(tx){
-          if(!tx)return;
-          const scroll=body.scrollTop;
-          find('.insights').addEventListener('payment-return',()=>{
-            if(ledger!==state()){
-              ledger=state();draw();
-              body.scrollTop=scroll;
-            }
-          },{once:true});
-          entryForm(tx.id,true);
+          if(tx)entryForm(tx.id,true);
         }
         const trigger=find('#ins-period-trigger');
         trigger.onclick=()=>showPeriods(trigger,key=>{
-          chosenPeriod=true;
           period=key;
           if(period==='custom'){
             for(const key of ['start','end']){
@@ -484,6 +542,9 @@
           find('#'+e.target.id+'-trigger')?.focus({preventScroll:true});
         });
         panel.addEventListener('click',event=>{
+          const warranty=event.target.closest('[data-action="warranty-detail"]');
+          if(warranty)return warranties.detail(warranty.dataset.id);
+          if(event.target.closest('[data-warranty-mail]'))return warranties.previewMail();
           const edit=event.target.closest('[data-budget-id]');
           if(edit&&tab==='budget'){
             const scroll=body.scrollTop;
@@ -499,10 +560,7 @@
           if(!b)return;
           const d=b.dataset;
           if(d.reportTab){
-            if(tab===d.reportTab)return;
-            tab=d.reportTab;
-            if(!chosenPeriod)period=tab==='budget'?'1':'12';
-            range();page=0;draw();
+            selectReport(d.reportTab);
           } else if(d.turn){
             page+=Number(d.turn);paintList();
             find('.ins-list').scrollIntoView({block:'nearest'});

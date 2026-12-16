@@ -5,7 +5,7 @@
   const phone = matchMedia('(max-width: 640px)');
   const ease = 'cubic-bezier(.2,.8,.2,1)';
   const settle = 'cubic-bezier(.19,1,.3,1)';
-  let lastPage, leaving;
+  let lastPage;
 
   function animate(node, id, frames, duration, easing = ease) {
     if (reduced.matches || !node.animate) return null;
@@ -40,43 +40,12 @@
     ], 330);
   }
 
-  function transitionPage(oldMain, main, direction) {
-    leaving?.remove();
-    const rect = oldMain.getBoundingClientRect();
-    const list = oldMain.querySelector(':scope > :is(.ledger-panel,.records)');
-    const listHeight = list?.offsetHeight;
-    const inset = getComputedStyle(oldMain).getPropertyValue('--inset');
+  // Keep one opaque page and the live dock. A full-page crossfade briefly
+  // superimposes both sets of controls and exposes the canvas between them.
+  function transitionPage(oldMain, main) {
     oldMain.replaceWith(main);
-    window.scrollTo(0, 0);
-    if (reduced.matches || !main.animate) return;
-    // Preserve the outgoing viewport while the new page starts at its top.
-    // The old content cannot receive focus or intercept the next tap.
-    const outgoing = document.createElement('div');
-    leaving = outgoing;
-    outgoing.inert = true;
-    outgoing.className = 'outgoing';
-    outgoing.setAttribute('aria-hidden','true');
-    oldMain.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
-    Object.assign(outgoing.style, {left:rect.left+'px', top:Math.max(0,rect.top)+'px', width:rect.width+'px'});
-    outgoing.style.setProperty('--inset',inset);
-    if(list) list.style.minHeight=listHeight+'px';
-    outgoing.append(oldMain);
-    // Keep a viewport-sized slice even when leaving the end of a long page.
-    if(rect.top<0)outgoing.style.paddingBottom='calc(var(--dock-h) + var(--dock-b) + var(--inset))';
-    document.body.append(outgoing);
-    if(rect.top<0)outgoing.scrollTop=-rect.top;
-    const distance = phone.matches ? 18 : 12;
-    const fade = animate(outgoing, 'page-out', [
-      {opacity:1,transform:'translateX(0)'}, {opacity:0,transform:`translateX(${-direction*distance/2}px)`}
-    ], 140, 'ease-out');
-    fade.onfinish = fade.oncancel = () => {
-      outgoing.remove();
-      if (leaving === outgoing) leaving = null;
-    };
-    animate(main, 'page-in', [
-      {opacity:0,transform:`translateX(${direction * distance}px)`},
-      {opacity:1,transform:'translateX(0)'}
-    ], 290, 'cubic-bezier(.23,.72,.26,1)');
+    const content=main.querySelector('.dashboard,.entry-list,.settings-grid');
+    if(content)animateList(content);
   }
 
   // Month changes share the dock, arrow buttons and card surfaces. Only values
@@ -90,7 +59,7 @@
     layer.className='month-layer';
     layer.inert=true;
     layer.setAttribute('aria-hidden','true');
-    const moving='.dial, .metrics, .legend, .activity-panel .entry-list, .matches .entry-list, .activity-panel .unit';
+    const moving='.dial, .metrics, .legend, .activity-panel:not(.ledger-panel) .entry-list, .matches .entry-list, .activity-panel .unit';
     const capture=node=>{
       const r=node.getBoundingClientRect();
       if(!r.width || r.bottom<0 || r.top>innerHeight) return;
@@ -127,6 +96,7 @@
     out.onfinish=out.oncancel=()=>{layer.remove();if(monthLayer===layer)monthLayer=null;};
     animate(nextDate,'month-title',incoming,350);
     for(const el of main.querySelectorAll(moving)) animate(el,'month-in',incoming,370,'cubic-bezier(.25,.62,.22,1)');
+    main.querySelectorAll('.ledger-panel > .entry-list').forEach(animateList);
     for(const [selector,r] of before) {
       const el=main.querySelector(selector);
       if(!r || !el) continue;
@@ -148,7 +118,7 @@
     });
   }
   function animateList(list) {
-    animate(list, 'table-in', [{opacity:.25,transform:'translateY(5px)'},{opacity:1,transform:'none'}],200);
+    animate(list, 'table-in', [{transform:'translateY(4px)'},{transform:'none'}],155);
   }
 
   function detail(main,back=false) {
@@ -167,10 +137,9 @@
       if(paths.get(key)?.getAttribute('d')!==node.getAttribute('d'))animate(node,'segment',[{opacity:.22},{}],340);
     }
   }
-  function update(root, html, page, order, monthDirection, preserving=false) {
+  function update(root, html, page, monthDirection, preserving=false) {
     monthLayer?.remove();
     const changed = lastPage !== page;
-    const rank = id => id === 'settings' ? order.length : order.indexOf(id);
     const previous = lastPage;
     lastPage = page;
     if (!root.querySelector('.app-shell')) {
@@ -208,7 +177,9 @@
         after.replaceWith(prev);
       }
       // Start animations on the live document, after leaving the template's inert timeline.
+      const position=oldMain.scrollTop;
       oldMain.replaceWith(main);
+      main.scrollTop=position;
       if(focused?.isConnected) focused.focus({preventScroll:true});
       if(preserving)changes(oldMain,main);
       else if(groups.length)main.querySelectorAll('.entry-list').forEach(animateList);
@@ -230,7 +201,7 @@
       label.textContent = nextAdd.textContent;
       animate(label,'action-label',[{opacity:0},{opacity:1}],200);
     }
-    transitionPage(oldMain,main,Math.sign(rank(page)-rank(previous)));
+    transitionPage(oldMain,main);
     alignLens(nav,previous !== 'settings');
   }
 
@@ -350,7 +321,7 @@
     let dialog = host.querySelector('dialog[open]');
     const nested = !!dialog;
     if (nested) {
-      if (dialog.classList.contains('closing')) return;
+      if (dialog.classList.contains('closing') || dialog.hasAttribute('data-saving')) return;
       dialog.finishLift?.();
       dialog.releaseFiles?.();
       // Bind controls and thumbnails before measuring the new panel.
@@ -383,6 +354,11 @@
       }
     }, {capture:true, passive:true});
     dialog.addEventListener('cancel',event => { event.preventDefault(); dismiss(dialog); });
+    dialog.addEventListener('submit',event=>{
+      if(!dialog.hasAttribute('data-saving')&&!dialog.classList.contains('closing'))return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },true);
     dialog.addEventListener('click',event => {
       if (event.target.closest('[data-close]')) return dismiss(dialog);
       if (event.target !== dialog) return;

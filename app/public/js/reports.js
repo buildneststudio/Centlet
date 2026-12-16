@@ -1,4 +1,4 @@
-/* Read-only projections for Home, Expenses and reports. Money is in minor units. */
+/* Read-only projections for Home, Transactions and reports. Money is in minor units. */
 (() => {
   const store = window.CentletStore;
   const sum = rows => rows.reduce((total, row) => total + row.amount, 0);
@@ -6,23 +6,48 @@
   const palette = ['#1164ff', '#15cdb7', '#ff9d46', '#9878fc', '#4dadf7', '#f86e87', '#6382ae', '#2ba36a', '#db68c3'];
   const colorAt = i => palette[i] || `hsl(${Math.round(i * 137.508) % 360} 68% 54%)`;
   const sortByAmount = (a, b) => b.amount - a.amount;
-  // A payment has one identity and label in the history, cash flow and Expenses.
+  // A payment has one identity in its history, cash flow and Transactions.
   function repayment(debt,p,index) {
-    return {id:p.id,date:p.date,amount:p.amount,note:p.note,attachments:p.attachments,
+    return {id:p.id,date:p.date,amount:p.amount,note:p.note,attachments:p.attachments,postedAt:p.postedAt,
+      ...(debt.warranty?{purchase:window.CentletWarranty.debtPurchase(debt)}:{}),
       description:debt.name,debtId:debt.id,categoryId:store.paymentCategory.id,
       sequence:(debt.installment?'Installment ':'Payment ')+(index+1),
       type:debt.direction==='owe'?'expense':'income',activityType:'debt'};
   }
-  // Include only recorded payments in their actual month.
+  // Derive both sides from the debt. Editing or deleting it cannot orphan a cash entry.
   function* cashEntries(state,start,end) {
     for(const tx of state.transactions) {
       if(tx.date>=start && tx.date<=end) yield tx;
     }
     for(const debt of state.debts) {
+      if(debt.direction==='owed'&&debt.recordLending===true&&debt.startDate>=start&&debt.startDate<=end){
+        yield {id:'/lent/'+debt.id,debtId:debt.id,date:debt.startDate,description:debt.name,
+          amount:debt.original,postedAt:debt.postedAt,attachments:debt.attachments,categoryId:store.lendingCategory.id,
+          type:'expense',activityType:'lending'};
+      }
       for(const [i,p] of debt.payments.entries()) {
         if(p.date>=start && p.date<=end)yield repayment(debt,p,i);
       }
     }
+  }
+  // Keep inflows separate even when a category is used for both directions.
+  // The spending donut and budgets continue to use groupExpenses alone.
+  function incomeGroups(state,entries){
+    const groups=new Map(),cats=new Map(state.categories.map(c=>[c.id,c]));
+    for(const tx of entries){
+      if(tx.type!=='income')continue;
+      const id=tx.categoryId||'';
+      if(!groups.has(id)){
+        const cat=cats.get(id);
+        const label=id===store.paymentCategory.id?{...store.paymentCategory,name:'Repaid me'}:
+          cat?{name:cat.name,...store.categoryStyle(cat)}:{name:'Income',icon:'income',color:'#119b58'};
+        groups.set(id,{...label,id,type:'income',amount:0,rows:[]});
+      }
+      const g=groups.get(id);
+      g.rows.push(tx);
+      g.amount+=tx.amount;
+    }
+    return [...groups.values()].sort(sortByAmount);
   }
   function expenses(state, month) {
     return groupExpenses(state, cashEntries(state,month+'-01',month+'-31'));
@@ -93,7 +118,7 @@
   // Each jump preserves the original billing day across shorter months.
   function datesInRange(sub, start, end) {
     if (sub.paused || !sub.nextDue || sub.nextDue > end) return [];
-    if (sub.frequency === 'once') return sub.nextDue >= start ? [sub.nextDue] : [];
+    if (store.nonRecurring(sub.frequency)) return sub.nextDue >= start ? [sub.nextDue] : [];
     const anchor = sub.anchorDay || store.parseDate(sub.nextDue).getDate();
     let due = sub.nextDue;
     if (due < start) {
@@ -150,7 +175,7 @@
     // Keep a large ring tappable, without hiding most of it in "Other".
     const byFrequency = groups.size > 12;
     if (byFrequency) {
-      const labels = {weekly:'Weekly', monthly:'Monthly', quarterly:'Quarterly', yearly:'Annually', once:'One time'};
+      const labels = {weekly:'Weekly', monthly:'Monthly', quarterly:'Quarterly', yearly:'Yearly', once:'One-time', lifetime:'Lifetime'};
       const services = [...groups.values()];
       groups.clear();
       for (const service of services) {
@@ -176,7 +201,7 @@
     for(const sub of state.subscriptions){
       const status=plans.get(sub.id);
       if(sub.paused || !sub.nextDue) continue;
-      status.next30=datesInRange(sub,today,store.addDays(today,30)).length*sub.amount;
+      status.next30=datesInRange(sub,today,commitmentEnd(today)).length*sub.amount;
       status.overdue=sub.nextDue<today;
       if(sub.nextDue<=last) status.due=datesInRange(sub,sub.nextDue,last).length*sub.amount;
     }
@@ -291,6 +316,13 @@
     const change=paid.length>1 && first ? (last-first)*100/first : null;
     return {plan,paid,review,projected,annual,first,last,change,total:sum(paid)};
   }
-  window.CentletReports = { cashEntries, repayment, expenses, groupExpenses, subscriptions, debts, remaining, colorAt, datesInRange, paymentStatus,
+  // Both endpoints are inclusive, including today.
+  const commitmentEnd=today=>store.addDays(today,29);
+  function recentFirst(rows){
+    // The previous format only recorded the posting day. Use insertion order
+    // as the tiebreaker for those rows and for simultaneous renewals.
+    return rows.reverse().sort((a,b)=>b.date.localeCompare(a.date)||(b.postedAt||0)-(a.postedAt||0));
+  }
+  window.CentletReports = { cashEntries, repayment, recentFirst, commitmentEnd, expenses, groupExpenses, incomeGroups, subscriptions, debts, remaining, colorAt, datesInRange, paymentStatus,
     periodRange, timeline, cashFlow, priceHistory, monthComparison };
 })();

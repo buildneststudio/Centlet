@@ -16,7 +16,7 @@ const compose=source.replace(registry,fromSource?'    build: ./app':'    image: 
 const template=fs.readFileSync(path.join(root,'.env.example'),'utf8');
 for(const line of template.split(/\r?\n/)){
   const setting=line.replace(/^\s*#\s*(?=(?:SMTP_|TELEGRAM_)\w+\s*=)/,'');
-  if(setting.trim()&&!setting.trim().startsWith('#')&&!/^(SMTP_PORT=465|(?:SMTP_(?:HOST|USER|PASSWORD|FROM)|TELEGRAM_(?:ACCOUNT_EMAIL|BOT_TOKEN|CHAT_ID))=(?:'')?)$/.test(setting))
+  if(setting.trim()&&!setting.trim().startsWith('#')&&!/^(CENTLET_ALLOW_SIGNUPS=true|SMTP_PORT=465|(?:SMTP_(?:HOST|USER|PASSWORD|FROM)|TELEGRAM_(?:ACCOUNT_EMAIL|BOT_TOKEN|CHAT_ID))=(?:'')?)$/.test(setting))
     throw Error('Restore the blank .env.example template before packaging.');
 }
 fs.mkdirSync(out);

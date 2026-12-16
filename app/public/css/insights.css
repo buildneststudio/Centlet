@@ -71,6 +71,7 @@
   .period-exclude {margin-top:4px;padding-top:6px}
 }
 .insights {display:flex;flex-direction:column;min-height:0;flex:1;font-variant-numeric:tabular-nums}
+.ins-switch,.ins-price-title {display:none}
 .ins-dates {gap:10px}
 .ins-dates > div {flex:1;min-width:0}
 .ins-dates label {font-weight:550;font-size:13px;color:var(--muted)}
@@ -237,7 +238,17 @@ button.ins-row:hover {color:var(--blue)}
   .ins-flow {margin:0;min-height:calc(var(--flow-rows)*52px)}
 }
 @media (max-width:850px) {
-  .ins-tabs button {font-size:14px}
+  .ins-tabs,.ins-title {display:none}
+  .ins-body .ins-price-title {display:block;margin-bottom:16px}
+  .ins-switch {
+    position:relative;display:flex;align-items:center;gap:7px;letter-spacing:inherit;
+    border-radius:8px
+  }
+  .ins-switch::before {content:"";position:absolute;inset:-9px 0}
+  .ins-switch .icon {width:22px;height:22px;border-radius:50%;padding:3px;color:var(--blue);background:var(--blue-soft);stroke-width:2.4}
+  .ins-switch[aria-expanded=true] .icon {transform:rotate(180deg)}
+  .report-sheet .choice-list {max-height:min(420px,66dvh)}
+  #dialog-root .dialog-content:has(.insights) .dialog-head {margin-bottom:0}
   .ins-node {padding:7px 10px;font-size:14px}
   .ins-source .ins-node {font-size:16px}
   .ins-target .ins-node {flex-direction:column;align-items:start;gap:1px;justify-content:center}
@@ -257,10 +268,6 @@ button.ins-row:hover {color:var(--blue)}
   .ins-period > .icon {left:8px;width:16px}
   .ins-period .select-trigger {min-height:36px;gap:4px;padding:7px 8px 7px 30px;font-size:14px}
   .ins-body section {padding:15px 0 max(22px,env(safe-area-inset-bottom))}
-  .ins-tabs {margin-inline:-7px;gap:0;border-radius:13px}
-  .ins-tabs button {font-size:clamp(12px,3.2vw,14px);flex:auto;padding:11px 5px;letter-spacing:-.02em;border-radius:10px}
-  .ins-tabs::before {border-radius:10px}
-  .ins-tabs::-webkit-scrollbar {display:none}
   .ins-heading {gap:6px}
   .ins-heading .select-trigger {padding:7px 9px;gap:6px;font-size:13px}
   .ins-body h3 small,.ins-price small {font-size:13px;margin-left:0}
@@ -292,6 +299,8 @@ button.ins-row:hover {color:var(--blue)}
 }
 @media (max-width:350px) {
   #dialog-root .dialog-content:has(.insights) h2 {font-size:21px}
+  .ins-switch {gap:4px}
+  .ins-switch .icon {width:18px;height:18px}
   .ins-period .select-trigger {font-size:12px;padding-inline:5px}
 }
 /* Animate chart geometry once per view. Keep the scales and labels still. */

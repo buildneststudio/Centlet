@@ -1,0 +1,111 @@
+/* Coverage uses the same fields, list scale and status colors in every view. */
+.warranty-field {border-radius:16px;background:var(--soft);padding:0 13px}
+.warranty-field .warranty-switch {
+  display:flex;align-items:center;gap:9px;min-height:47px;cursor:pointer;
+  font-size:14px;font-weight:600;color:var(--text)
+}
+.warranty-switch .icon {width:19px;height:19px;color:var(--blue)}
+.warranty-switch .switch {margin-left:auto}
+.lending-field .field-note {margin:0;padding-bottom:12px}
+.warranty-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 10px}
+.warranty-field .warranty-fields {padding:5px 0 13px}
+.warranty-fields > div {min-width:0}
+.warranty-fields .field-note,.warranty-fields div:has(#wLead) {grid-column:1 / -1}
+.warranty-fields .choice-field {padding-inline:10px;gap:6px}
+.warranty-fields :is(input,.choice-field) {background:var(--surface)}
+#entry-form.tracking-warranty {gap:10px}
+#entry-form.tracking-warranty textarea {min-height:48px;height:48px}
+/* Keep the last fields fully reachable, including in short dock forms. */
+#entry-form.tracking-warranty .form-actions,#debt-form .form-actions {position:static;box-shadow:none;background:none}
+.warranty-fields .field-label {margin-bottom:5px}
+.warranty-item {display:flex;align-items:center;gap:12px;margin-bottom:17px;overflow-wrap:anywhere}
+.warranty-item .entry-icon {height:44px;width:44px;border-radius:13px}
+.warranty-item .entry-icon .icon {width:24px;height:24px}
+.warranty-item strong {font-size:19px;letter-spacing:-.03em}
+.warranty-item div span,.warranty-claim span {display:block;font-size:14px;color:var(--muted);margin-top:4px}
+.warranty-info {margin:0}
+.warranty-info > div {display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--hair);min-height:44px;padding-block:9px;font-size:14px}
+.warranty-info dt {color:var(--muted)}
+.warranty-info dd {margin:0;text-align:right;font-weight:600}
+.warranty-files {border-top:1px solid var(--hair);padding-block:6px}
+.warranty-files button {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;color:var(--blue);font-weight:570;text-align:left}
+.warranty-files button span {flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.warranty-files .icon {flex:none;width:18px;height:18px}
+.warranty-claim {background:var(--soft);padding:14px;border-radius:15px;overflow-wrap:anywhere}
+.warranty-claim p {white-space:pre-line;font-size:14px;margin:8px 0 0}
+.warranty-summary .form-actions {margin-top:16px}
+.warranty-mail {border-radius:16px;overflow:hidden;color-scheme:light;border:1px solid var(--border);background:white}
+.warranty-preview {margin-top:var(--inset,var(--space))}
+.warranty-legend .entry-meta {margin-bottom:8px}
+.warranty-row > .icon,.warranty-key > .icon {color:var(--muted);width:16px;height:16px;flex:none}
+.warranty-key.legend-row {grid-template-columns:12px minmax(0,1fr) auto 16px;font-weight:600}
+.warranty-key i {width:10px;height:10px;background:var(--tint);border-radius:50%}
+.warranty-row .entry-amount {font-size:var(--list-size)}
+.w-active {color:var(--incoming)}
+.w-soon {color:#a85800}
+[data-theme=dark] .w-soon {color:#ffb553}
+.w-expired {color:var(--muted)}
+.w-future {color:var(--blue)}
+.warranty-results {align-content:start}
+.dialog-content .warranty-results {max-height:none;overflow:visible}
+.warranty-list .ledger-controls {font-size:var(--fs)}
+.warranty-filters {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;grid-column:1/-1}
+.warranty-chips {display:flex;align-items:center;max-width:100%;gap:2px;overflow-x:auto;scrollbar-width:none}
+.warranty-chips button {padding:9px 11px;white-space:nowrap;border-radius:18px;font-size:13px;font-weight:600;color:var(--muted);outline-offset:-3px}
+.warranty-chips button[aria-pressed=true] {color:var(--blue);background:var(--blue-soft)}
+.warranty-filters .search-wrap {width:min(100%,300px);max-width:none;flex:none}
+.warranty-filters input[type=search] {width:100%;font-size:15px}
+.warranty-report {display:grid;grid-template-columns:minmax(0,4fr) minmax(0,5fr);gap:clamp(24px,4.4vw,74px)}
+.warranty-report .warranty-ring {position:relative;width:min(100%,32vh,320px);margin:10px auto 12px}
+.warranty-ring svg {display:block;width:100%}
+.warranty-ring div {position:absolute;inset:0;display:grid;place-content:center;justify-items:center;font-size:14px;gap:4px;color:var(--muted)}
+.warranty-ring strong {font-size:clamp(26px,5vh,44px);color:var(--text);line-height:1.1}
+.warranty-plot .text-link {margin:12px auto 0;justify-content:center;display:flex;min-height:44px}
+.warranty-purchases .warranty-filters {margin-block:14px}
+.warranty-purchases .search-wrap {width:100%}
+@media(min-width:901px) {
+  .warranty-list .warranty-filters {padding-bottom:12px}
+  .warranty-preview .entry-list {grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter)}
+  .warranty-preview .warranty-row+.warranty-row {border-top:none}
+  .warranty-preview .entry-list:not(:has(:nth-child(3))) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .warranty-preview .entry-list:not(:has(:nth-child(2))) {grid-template-columns:minmax(0,1fr)}
+  .warranty-report {height:100%;min-height:530px}
+  .warranty-purchases {min-height:0;display:flex;flex-direction:column}
+  .warranty-purchases .warranty-results {overflow-y:auto}
+  .warranty-preview .warranty-row {padding-inline:0}
+}
+@media(max-width:900px) {
+  .warranty-preview {margin-top:14px}
+  .warranty-report {grid-template-columns:minmax(0,1fr);gap:16px}
+  .warranty-report .warranty-ring {width:min(56vw,25svh,230px);margin-block:0}
+  .warranty-report .warranty-key {min-height:44px}
+  .warranty-chips button {padding:10px 8px;font-size:clamp(12px,3vw,13px)}
+  .warranty-filters {gap:6px}
+  .warranty-filters .search-wrap {width:100%}
+  .warranty-filters input[type=search] {font-size:16px}
+  .warranty-legend .panel-header {display:flex}
+  .dashboard:has(.warranty-legend) .metric span {gap:4px;font-size:clamp(12px,3.2vw,14px);text-align:center}
+}
+@media(min-width:380px) and (max-width:640px) {
+  #entry-form.tracking-warranty {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #entry-form.tracking-warranty > * {grid-column:1/-1}
+  #entry-form.tracking-warranty #entry-category-block {grid-column:1}
+  #entry-form.tracking-warranty #entry-category-block + div {grid-column:2}
+  #entry-form.tracking-warranty .choice-field {padding-inline:9px;gap:5px;font-size:14px}
+}
+@media(max-width:420px) {
+  .warranty-fields .field-label,.warranty-fields .choice-field {font-size:13px}
+  .warranty-fields .choice-field {gap:2px;padding-inline:6px}
+  .warranty-fields .date-trigger > .icon:first-child {display:none}
+  .warranty-log .form-actions .btn {flex:auto;padding-inline:8px;font-size:13px}
+}
+@media(max-width:345px) {
+  .warranty-fields {grid-template-columns:minmax(0,1fr)}
+  .warranty-chips button {padding-inline:5px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .warranty-report .warranty-ring svg {animation:coverage-in .36s cubic-bezier(.2,.8,.2,1)}
+  .warranty-chips button {transition:background-color .18s,color .18s}
+  .warranty-log,.warranty-summary,.warranty-field .warranty-fields {animation:ins-fade .2s ease}
+  @keyframes coverage-in {from {opacity:.3;transform:scale(.94) rotate(-8deg)}}
+}

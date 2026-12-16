@@ -7,6 +7,7 @@ services:
     # The host service (cloudflared) reaches this port locally. Never publish it on the LAN.
     ports: ["127.0.0.1:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}:${CENTLET_PORT:-${CENTLET_CLOUD_PORT:-4175}}"]
     environment:
+      CENTLET_ALLOW_SIGNUPS: "${CENTLET_ALLOW_SIGNUPS-true}"
       SMTP_HOST: "${SMTP_HOST:-}"
       SMTP_PORT: "${SMTP_PORT:-465}"
       SMTP_USER: "${SMTP_USER:-}"

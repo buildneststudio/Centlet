@@ -20,8 +20,16 @@
     return localDate(date);
   };
   const monthsPerCycle = frequency => ({ yearly: 12, quarterly: 3 })[frequency] || 1;
+  const nonRecurring = frequency => frequency === 'once' || frequency === 'lifetime';
+  // Older entries used the first line of Notes as the display name. An explicitly
+  // empty title means use the category, even if the new entry has notes.
+  function entryTitle(item,fallback){
+    return item.title === undefined
+      ? item.description?.split('\n',1)[0] || item.warranty?.name || fallback
+      : item.title || fallback;
+  }
   function nextDate(date, frequency, anchorDay, cycles = 1) {
-    if (frequency === 'once') return '';
+    if (nonRecurring(frequency)) return '';
     return frequency === 'weekly' ? addDays(date, 7 * cycles) : addMonths(date, monthsPerCycle(frequency) * cycles, anchorDay);
   }
   const paidTotal = debt => debt.payments.reduce((sum,p) => sum+p.amount, debt.archivedPaid || 0);
@@ -57,14 +65,15 @@
     ['card','Card','#4a76ea'], ['wallet','Wallet','#1ca578'], ['bank','Bank','#697ca2'],
     ['savings','Savings','#ee6996'], ['tag','Tag','#2ba36a'], ['more','Other','#6382ae']
   ].map(([icon,label,color])=>({icon,label,color}));
-  // This category is available to reports, budgets and filters only. Its rows
-  // come from the original repayments, never from a second ledger record.
+  // These categories are projections of debts, never a second saved transaction.
   const paymentCategory={id:'debt-payments',name:'Debt payments',icon:'layers',color:'#9565e4'};
+  const lendingCategory={id:'money-lent',name:'Money lent',icon:'bank',color:'#697ca2'};
   function spendingCategories(ledger,includeReceived=false){
-    const show=ledger.debts.some(d=>includeReceived||d.direction==='owe')||
-      ledger.budgets?.some(rule=>rule.categoryId===paymentCategory.id);
-    return show&&!ledger.categories.some(c=>c.id===paymentCategory.id)
-      ? [...ledger.categories,paymentCategory] : ledger.categories;
+    const extra=[paymentCategory,lendingCategory].filter(cat=>
+      !ledger.categories.some(c=>c.id===cat.id)&&(
+        ledger.budgets?.some(rule=>rule.categoryId===cat.id)||
+        ledger.debts.some(d=>cat===paymentCategory?includeReceived||d.direction==='owe':d.direction==='owed'&&d.recordLending===true)));
+    return extra.length?[...ledger.categories,...extra]:ledger.categories;
   }
   const byIcon=new Map([...categoryIcons,paymentCategory].map(c=>[c.icon,c]));
   function categoryStyle(category){
@@ -90,7 +99,17 @@
   }
   const cloud=window.CentletCloud;
   let state=cloud.user.ledger || initialState();
-  function update(change) {
+  function update(change,transactionId) {
+    if(transactionId){
+      // The editor changes exactly one transaction. Keep all other records
+      // shared and keep the old snapshot intact until the server accepts it.
+      const rows=state.transactions.slice(),index=rows.findIndex(r=>r.id===transactionId);
+      if(index>=0)rows[index]=structuredClone(rows[index]);
+      const next={...state,transactions:rows};
+      change(next);
+      const record=next.transactions.find(r=>r.id===transactionId)??null;
+      return cloud.change(next,accept,{id:transactionId,record,create:index<0});
+    }
     const next = JSON.parse(JSON.stringify(state));
     change(next);
     return replace(next);
@@ -104,27 +123,30 @@
     return cloud.change(next,accept);
   }
   const changeCurrency=request=>cloud.currency(request,accept);
-  function recordAutomatic() {
+  const hasRenewals=()=>state.subscriptions.some(s=>!s.paused&&s.automatic&&s.nextDue&&s.nextDue<=localDate());
+  function recordAutomatic(draft) {
+    if(!draft&&!hasRenewals())return 0;
     const today = localDate();
-    const due = state.subscriptions.some(sub => !sub.paused && sub.automatic && sub.nextDue && sub.nextDue <= today);
-    if (!due) return 0;
     let count = 0;
-    update(next => {
+    function apply(next){
+      const recorded=new Set(next.transactions.map(t=>t.occurrence).filter(Boolean));
       next.subscriptions.forEach(sub => {
         let safety = 0;
         if (sub.nextDue && !sub.anchorDay) sub.anchorDay = parseDate(sub.nextDue).getDate();
         while (!sub.paused && sub.automatic && sub.nextDue && sub.nextDue <= today && safety < 120) {
           const occurrence = `${sub.id}:${sub.nextDue}`;
-          if (!next.transactions.some(item => item.occurrence === occurrence)) {
-            next.transactions.push({ id: id(), description: sub.name, categoryId: sub.categoryId, amount: sub.amount, date: sub.nextDue, type: 'expense', subscriptionId: sub.id, occurrence, automatic: true, attachments: [] });
+          if (!recorded.has(occurrence)) {
+            recorded.add(occurrence);
+            next.transactions.push({ id: id(), postedAt:Date.now(), description: sub.name, categoryId: sub.categoryId, amount: sub.amount, date: sub.nextDue, type: 'expense', subscriptionId: sub.id, occurrence, automatic: true, attachments: [] });
             count++;
           }
           sub.nextDue = nextDate(sub.nextDue, sub.frequency, sub.anchorDay);
           safety++;
         }
       });
-    });
+    }
+    if(draft)apply(draft);else update(apply);
     return count;
   }
-  window.CentletStore = { get: () => state, update, replace, changeCurrency, initialState, categoryIcons, categoryStyle, spendingCategories, paymentCategory, id, localDate, parseDate, addDays, addMonths, nextDate, monthsPerCycle, paidTotal, updateSchedule, dueAmount, recordAutomatic };
+  window.CentletStore = { nonRecurring, entryTitle, get: () => state, update, replace, changeCurrency, initialState, categoryIcons, categoryStyle, spendingCategories, paymentCategory, lendingCategory, id, localDate, parseDate, addDays, addMonths, nextDate, monthsPerCycle, paidTotal, updateSchedule, dueAmount, recordAutomatic, hasRenewals };
 })();

@@ -66,6 +66,11 @@ async function applySchema(db){
       user_id uuid REFERENCES users ON DELETE CASCADE, kind text, id text, position int NOT NULL,
       body text NOT NULL, fingerprint text NOT NULL, PRIMARY KEY(user_id,kind,id));
     ALTER TABLE records ADD COLUMN IF NOT EXISTS reminder_read text;
+    ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_due text;
+    ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_read text;
+    ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_email_sent text;
+    ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_tg_sent text;
+    CREATE INDEX IF NOT EXISTS warranty_reminders ON records(user_id,warranty_due) WHERE warranty_due IS NOT NULL;
     CREATE TABLE IF NOT EXISTS files(
       user_id uuid REFERENCES users ON DELETE CASCADE, id uuid, mime text NOT NULL,
       locator text NOT NULL, wrapped_key bytea NOT NULL, PRIMARY KEY(user_id,id));

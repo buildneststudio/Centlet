@@ -49,6 +49,8 @@ test('AGPL v3 notices agree across the app, container and Node metadata',()=>{
 test('two-file installation follows the registry while keeping existing volumes and keys',()=>{
   const compose=read(root,'compose.yaml');
   assert.ok(compose.includes('image: ghcr.io/buildneststudio/centlet:${CENTLET_VERSION:-latest}'));
+  assert.ok(compose.includes('CENTLET_ALLOW_SIGNUPS: "${CENTLET_ALLOW_SIGNUPS-true}"'));
+  assert.match(read(root,'.env.example'),/^CENTLET_ALLOW_SIGNUPS=true$/m);
   assert.doesNotMatch(compose,/^\s*(?:build|include|extends|env_file):/m);
   assert.match(compose,/^name: centlet-cloud$/m);
   assert.ok(compose.includes('dbdata:/var/lib/postgresql/data'));
@@ -65,6 +67,8 @@ test('source installer has the server, schema, web manifest and mobile icons',t=
   assert.doesNotMatch(read(out,'compose.yaml'),/ghcr\.io|CENTLET_VERSION/);
   const manifest=JSON.parse(read(out,'app/public/manifest.webmanifest'));
   const files=['server/start.js','server/audit.sql','package-lock.json','Dockerfile','.dockerignore',
+    'server/receipt-format.js','public/js/report-reader.js','public/js/warranty-data.js',
+    'public/js/warranties.js','public/css/warranties.css',
     'public/index.html','public/js/welcome.js','public/css/welcome.css',
     ...['calendar','wallet','receipt','donut'].map(name=>'public/assets/centlet-'+name+'.webp'),
     'public/assets/AGPL-3.0.txt','public/assets/apple-touch-icon.png',...manifest.icons.map(icon=>'public'+icon.src)];

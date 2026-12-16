@@ -16,6 +16,7 @@ window.CentletHistory = (() => {
     for (const tx of ledger.transactions) mark(tx.date,typeOf(tx));
     for (const debt of ledger.debts) {
       if(debt.startDate) mark(debt.startDate,'debt');
+      if(debt.direction==='owed'&&debt.recordLending)mark(debt.startDate,'expense');
       for (const payment of debt.payments) mark(payment.date,'debt');
     }
     return years;

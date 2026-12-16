@@ -61,20 +61,48 @@ window.CentletCloud=(()=>{
     if(form)form.reset();
     else lifetime.abort();
   });
-  window.addEventListener('beforeunload',e=>{if(pending&&!stopped){e.preventDefault();e.returnValue=true;}});
-  async function api(route,values={}){
+  window.addEventListener('beforeunload',e=>{if((committing||pending)&&!stopped){e.preventDefault();e.returnValue=true;}});
+  // Fetch doesn't expose upload progress. Use the same account, lifetime and
+  // response handling for the one route that carries new receipt bytes.
+  function upload(url,headers,body,signal,progress){
+    return new Promise((resolve,reject)=>{
+      const request=new XMLHttpRequest();
+      const abort=()=>request.abort();
+      signal.throwIfAborted();
+      request.open('POST',url);
+      for(const [name,value] of Object.entries(headers))request.setRequestHeader(name,value);
+      request.upload.onprogress=e=>{if(e.lengthComputable&&e.total)progress('upload',e.loaded/e.total);};
+      request.upload.onload=()=>progress('save');
+      request.onload=()=>{
+        // An interrupted or empty proxy response cannot confirm a save.
+        if(!request.status)return reject(new TypeError('Connection interrupted.'));
+        resolve(new Response(request.responseText||null,{status:request.status}));
+      };
+      request.onerror=()=>reject(new TypeError('Connection interrupted.'));
+      request.onabort=()=>reject(signal.reason||new DOMException('Upload cancelled','AbortError'));
+      request.onloadend=()=>signal.removeEventListener('abort',abort);
+      signal.addEventListener('abort',abort,{once:true});
+      progress('upload');
+      request.send(body);
+    });
+  }
+  async function api(route,values={},progress){
     if(stopped)throw Error('Session ended.');
     const headers={'Content-Type':'application/json','X-Centlet':'1','X-Account':cloud.user?.id||''};
     if(step&&['verify','finish','factor-login','confirm-factor'].includes(route))headers['X-Centlet-Step']=step;
     if(route==='copy-part')Object.assign(headers,{'Content-Type':'application/octet-stream','X-Copy':values.id,'X-Offset':values.offset});
-    const response=await fetch('/cloud-api/'+route,{method:'POST',cache:'no-store',
-      headers,signal:AbortSignal.any([lifetime.signal,AbortSignal.timeout(route==='copy-restore'?1800000:route==='currency'?180000:route==='save'?60000:35000)]),
-      body:route==='copy-part'?values.data:JSON.stringify(values)});
+    const url='/cloud-api/'+route;
+    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(route==='copy-restore'?1800000:route==='currency'?180000:route==='save'?60000:35000)]);
+    const body=route==='copy-part'?values.data:JSON.stringify(values);
+    const response=route==='save'&&values.files?.length&&progress
+      ?await upload(url,headers,body,signal,progress)
+      :await fetch(url,{method:'POST',cache:'no-store',headers,signal,body});
     if(stopped)throw Error('Session ended.');
     if(!response.ok){
       if(response.status===401)retire();
       if(response.status===423)reload();
-      throw Object.assign(Error((await response.json()).error),{status:response.status});
+      const message=(await response.json().catch(()=>null))?.error;
+      throw Object.assign(Error(message||'Request failed. Please try again.'),{status:response.status});
     }
     const data=await response.json();
     if(stopped)throw Error('Session ended.');
@@ -86,7 +114,8 @@ window.CentletCloud=(()=>{
     return new Promise((resolve,reject)=>{
       const reader=new FileReader();
       reader.onload=()=>resolve(reader.result.split(',')[1]);
-      reader.onerror=reject;reader.readAsDataURL(blob);
+      reader.onabort=()=>reject(new DOMException('Attachment read cancelled','NotReadableError'));
+      reader.onerror=()=>reject(reader.error||new Error('Could not read the attachment.'));reader.readAsDataURL(blob);
     });
   }
   async function currency(request,accept){
@@ -135,20 +164,24 @@ window.CentletCloud=(()=>{
     button.onclick=()=>reload();
     sync.append(button);
   }
-  function enqueue(ledger,files=[],accept=null){
+  function enqueue(ledger,files=[],accept=null,progress,transaction){
     pending++;
-    sync.textContent='Saving…';sync.hidden=false;
+    // Modal editors show progress in the active sheet, including during
+    // upload. Only background changes need a separate status banner.
+    sync.textContent='Saving…';sync.hidden=!!progress;
     queue=queue.then(async()=>{
       if(blocked)throw Error('Reload to continue.');
-      const {rev}=await api('save',{ledger,files,rev:cloud.user.rev});
+      const change=transaction?{transaction}:{ledger};
+      const {rev}=await api('save',{...change,files,rev:cloud.user.rev},progress);
+      if(!Number.isSafeInteger(rev)||rev!==cloud.user.rev+1)throw Error('Save not confirmed.');
       cloud.user.rev=rev;
       accept?.(ledger);
     }).catch(e=>{
       // A staged form hasn't changed local state. Leave the draft open and
       // allow a manual retry at this same revision. A lost acknowledgement
       // will result in a conflict instead of replaying an accepted write.
-      if(accept&&!blocked&&!stopped&&(!e.status||e.status===400||e.status===429||e.status>=500)){
-        e.retryable=e.status!==400;
+      if(accept&&!blocked&&!stopped&&(!e.status||[400,413,429].includes(e.status)||e.status>=500)){
+        e.retryable=![400,413].includes(e.status);
         queue=Promise.resolve();
       }else problem(e);
       throw e;
@@ -160,14 +193,14 @@ window.CentletCloud=(()=>{
   }
   // Synchronous UI edits are serialized. A form with receipts commits
   // both metadata and bytes together before displaying the new record.
-  function change(next,accept){
+  function change(next,accept,transaction){
     if(blocked)throw Error('Reload to continue.');
-    if(stage){stage.next=next;stage.accept=accept;return;}
+    if(stage){stage.next=next;stage.accept=accept;stage.transaction=transaction;return;}
     if(committing)throw Error('Wait for the previous change.');
     enqueue(next);
     return accept(next);
   }
-  async function commit(additions,apply){
+  async function commit(additions,apply,progress){
     if(committing||blocked)throw Error('Wait for the previous change.');
     committing=true;
     try{
@@ -176,7 +209,7 @@ window.CentletCloud=(()=>{
       stage=draft;
       try{apply();}finally{stage=null;}
       if(!draft.next)throw Error('Missing update.');
-      await enqueue(draft.next,files,draft.accept);
+      await enqueue(draft.next,files,draft.accept,progress,draft.transaction);
     }finally{committing=false;}
   }
   async function endSession(action){

@@ -115,8 +115,6 @@
 @media(max-width:900px){
   .budget-toggle {left:0}
   .budget-ready .chart-area {padding-top:28px}
-  .spending .budget-ready .metrics {gap:6px}
-  .spending .budget-ready .metric {display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 0 6px}
   .spending .budget-ready .metric span {font-size:clamp(12px,3.3vw,15px);gap:4px;min-height:20px;font-weight:530;color:var(--muted)}
   .spending .budget-ready .metric strong {margin:0;font-size:min(1.13em,calc(160cqw / var(--digits)))}
   .spending .budget-ready .metric .icon {width:1.16em;height:1.16em}
@@ -149,7 +147,6 @@
   .budget-legend {--budget-columns:var(--tile) minmax(0,1fr) 2.6rem 4.75em;--list-gap:4px}
   .budget-legend .budget-percent {flex-direction:column;gap:2px}
   .budget-legend .legend-row .label {white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
-  .insights:has([data-report-tab=budget]) .ins-tabs button {padding-inline:clamp(2px,6vw - 17.5px,4px);letter-spacing:-.03em}
   .budget-metrics .metric > span > .icon {display:none}
 }
 @media(prefers-reduced-motion:no-preference){

@@ -14,6 +14,7 @@ Use a new PowerShell window for the following commands. The separate project nam
 
 ```powershell
 $env:CENTLET_PORT = '4195'
+$env:CENTLET_ALLOW_SIGNUPS = 'true'
 $env:CENTLET_PUBLIC_ORIGIN = 'http://localhost:4195'
 $env:CENTLET_TUNNEL_ORIGIN = ''
 $env:SMTP_HOST = $env:SMTP_FROM = $env:SMTP_USER = $env:SMTP_PASSWORD = ''
@@ -29,7 +30,19 @@ Get-Content -Raw -Encoding utf8 tests/integration/diagnostics.cjs | docker compo
 Get-Content -Raw -Encoding utf8 tests/load/logging.cjs | docker compose -p centlet-check exec -T --user node web node
 ```
 
-The startup and reminder processes share the web container. The account suite checks email verification, password rules, optional 2FA, recovery codes, session revocation, account isolation, conflicting saves, scheduled retention, archive integrity and late attachment recovery. Set `-e TEST_RECORDS=100100` before `--user node` in the integration command for a larger transaction fixture.
+To check closed sign-ups on this test stack, run the following after the account tests. Reopen sign-ups before running browser tests.
+
+```powershell
+$env:CENTLET_ALLOW_SIGNUPS = 'false'
+docker compose -p centlet-check -f compose.yaml -f app/compose.build.yaml up -d --wait web
+Get-Content -Raw -Encoding utf8 tests/integration/accounts.cjs | docker compose -p centlet-check exec -T --user node web node - --closed
+$env:CENTLET_ALLOW_SIGNUPS = 'true'
+docker compose -p centlet-check -f compose.yaml -f app/compose.build.yaml up -d --wait web
+```
+
+The startup and reminder processes share the web container. The account suite checks email verification, password rules, optional 2FA, recovery codes, session revocation, account isolation, conflicting saves, scheduled retention, archive integrity and late attachment recovery. It also simulates a failed Telegram delivery and checks that retrying leaves the successful email alone.
+
+Set `-e TEST_RECORDS=100100` before `--user node` in the account integration command to exercise a large ledger. With at least 10,000 entries the suite times 20 creates, 20 edits and 20 deletions through the local HTTP API. It reports median, 95th percentile and maximum times in milliseconds, then checks the ledger and revision. These timings exclude browser rendering and file uploads.
 
 The diagnostic integration suite uses disposable accounts, including the temporary administrator ID above. It checks scope, locked sessions, archive selection, pagination, audit rollback, role permissions and the DEBUG switch. For a second run without a designated administrator, clear the environment override and recreate the QA web container. Use a new UUID for each administrator run.
 
@@ -49,6 +62,14 @@ docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f 
 ```
 
 The runner checks a population of 100,000 test accounts, session lookups, sign-ins, concurrent edits and mixed traffic. The population size measures stored users. Interpret it separately from simultaneous sign-ins, error rates and response times. Some tests exercise server functions directly and omit the HTTP rate limiter. A local run cannot establish a public deployment’s maximum user count.
+
+The mixed runs use full-ledger edits to preserve the baseline. To compare the current single-transaction editor at the same peak rates, run this additional check while the isolated project is still running.
+
+```sh
+docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f tests/load/compose.yaml exec -T -e CENTLET_SYNTHETIC=yes -e QA_HTTP=yes -e QA_MIXED=yes -e QA_PEAK=yes -e QA_SINGLE_EDIT=yes --user node web node < tests/load/concurrency.cjs
+```
+
+A `backlog` error means the load generator reached its limit of 256 pending operations and skipped a scheduled request. Count those as missed throughput even if every completed response matched.
 
 Clean up only the capacity project after reviewing its output.
 

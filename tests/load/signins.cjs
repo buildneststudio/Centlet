@@ -9,7 +9,12 @@ const OTP=require('otpauth');
 if(process.env.SITE!=='http://localhost:4195'||process.env.CENTLET_LISTEN_PORT!=='4195'||mailConfig().mode!=='test'||process.env.CENTLET_SYNTHETIC!=='yes')throw Error('Use QA only');
 const httpWave=process.env.QA_HTTP==='yes';
 const batch=Array.from({length:httpWave?30:process.env.QA_LARGE==='yes'?1000:200},(_,i)=>{
-  const ctx={sid:mac(random()),pending:mac(random()),cookie(name,value){ctx[name==='pending'?'pending':'sid']=mac(value);}};
+  // Each synthetic user has a single active form. Match the server's
+  // per-form authenticator cookie as well as the enrollment cookie.
+  const ctx={sid:mac(random()),pending:mac(random()),cookie(name,value){
+    if(name==='session')ctx.sid=mac(value);
+    if(name==='pending'||name==='otp-'+ctx.flow?.slice(0,24))ctx.pending=mac(value);
+  }};
   const email=randomUUID()+'@example.test',password=random()+'!Q6z';
   const auth=(route,b)=>route==='login'?signIn(ctx,b):admit(route,()=>transaction(q=>publicAuth(q,ctx,route,b)));
   const call=(action,b={})=>transaction(q=>session(q,ctx,action,b,account));

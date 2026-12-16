@@ -2,7 +2,19 @@
 
 [Start on your computer](../README.md) · [SMTP](#mail-and-reminders) · [Cloudflare Tunnel](#cloudflare-tunnel) · [Run isolated tests](testing.md)
 
-The default installation listens on `127.0.0.1:4175` and accepts requests from `http://localhost:4175`. The Windows launchers use the same Compose settings as the terminal. Anyone who can reach the sign-up page can request an account. This version has no invitation or owner approval step.
+The default installation listens on `127.0.0.1:4175` and accepts requests from `http://localhost:4175`. The Windows launchers use the same Compose settings as the terminal.
+
+## Control sign-ups
+
+By default, anyone who can reach Centlet can request an account. For a private server, create your account locally before opening the site to the internet. Then set this line in `.env` beside `compose.yaml`.
+
+```dotenv
+CENTLET_ALLOW_SIGNUPS=false
+```
+
+Run `docker compose up -d --wait` to apply the change. Set the value to `true` and run the same command to reopen sign-ups. If upgrading from an older release, use the updated `compose.yaml` so it passes the setting to Centlet. Keep your existing `.env` and data.
+
+This applies to the entire server. Closing sign-ups cancels unfinished registrations and locks **Sign up** on the welcome screen. Existing users can still sign in and reset passwords. Only the host can change this option. Omitting the setting keeps sign-ups open. A blank or unrecognized value closes them.
 
 ## Accounts and app lock
 
@@ -112,7 +124,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.1` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
+With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.2` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
 
 The first upgrade from database attachments writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. For an upgrade from the old five-service layout, remove retired containers with `--remove-orphans` only if this Compose project is dedicated to Centlet.
 
@@ -165,7 +177,7 @@ The standard setup uses a **host service on the same computer** and a dedicated 
 1. Complete [Server setup](../README.md#server-setup) with SMTP in `.env`. On the server, check `http://127.0.0.1:4175/health` for `{"ok":true}`.
 2. In the correct Cloudflare tunnel add a [published application route](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/). Choose your hostname, leave **Path** empty and use **HTTP** with **127.0.0.1:4175**. Use the port you chose if you changed it. A connector in a separate container or on a different machine has its own localhost.
 3. Keep [HTTP Host Header](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#httphostheader) blank and enable [HTTPS redirection](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/). Open `https://your-hostname/health`, then `https://your-hostname/`. Sign in separately on each address. Both use the same records.
-4. For a private site, restrict the domain with Cloudflare Access before sharing it. Anyone who can reach the sign-up page can request an account.
+4. For a private site, [close sign-ups](#control-sign-ups) and restrict the domain with Cloudflare Access before sharing it.
 
 Centlet sends `Cache-Control: private, no-store, no-transform` on HTML pages to keep proxies from rewriting them. The page scripts also [opt out of Rocket Loader](https://developers.cloudflare.com/speed/optimization/content/rocket-loader/ignore-javascripts/). These defaults need no extra tunnel settings. Centlet keeps its same-origin script policy. Other assets and API responses remain eligible for compression.
 
@@ -185,6 +197,7 @@ You can skip these on a new installation. Explicit settings take priority over a
 
 | Setting | Purpose |
 | --- | --- |
+| `CENTLET_ALLOW_SIGNUPS` | [Allow new accounts](#control-sign-ups) across this server. Defaults to `true`. |
 | `CENTLET_PORT` | Local HTTP port, default 4175. The older `CENTLET_CLOUD_PORT` is still accepted. |
 | `CENTLET_STORAGE` | Uploads, backups and logs. Defaults to `./storage`. |
 | `CENTLET_KEYS` | Private directory containing `admin` and `app`. Defaults to `~/.centlet/<project-name>`. |

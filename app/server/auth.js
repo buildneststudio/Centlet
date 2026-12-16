@@ -6,7 +6,7 @@ const QR=require('qrcode');
 const {ZxcvbnFactory}=require('@zxcvbn-ts/core');
 const common=require('@zxcvbn-ts/language-common');
 const strength=new ZxcvbnFactory({dictionary:common.dictionary,graphs:common.adjacencyGraphs});
-const {pool,transaction,random,mac,secureEqual,seal,open,fail,scope,limit}=require('./db');
+const {pool,transaction,random,mac,secureEqual,seal,open,fail,scope,limit,allowSignups}=require('./db');
 const {secretHash,matches,isLegacy,withCapacity}=require('./credentials');
 
 function emailAddress(value){
@@ -69,6 +69,9 @@ async function challenge(q,ctx,purpose,email,step,{generation=null,secret=null,c
   ctx.flowChanged=true;
   return id;
 }
+function checkRegistration(purpose){
+  if(purpose==='signup'&&!allowSignups)fail('The administrator has disabled sign-ups.',403);
+}
 async function pending(q,ctx,step){
   const expired=()=>step==='otp'
     ?fail('Your sign-in request has expired. Sign in again to continue.',410)
@@ -77,6 +80,7 @@ async function pending(q,ctx,step){
   await limit('attempt:'+ctx.pending,6,600);
   const [c]=await q('SELECT * FROM challenges WHERE token=$1 AND step=$2 AND expires>now() FOR UPDATE',[ctx.pending,step]);
   if(!c)expired();
+  checkRegistration(c.purpose);
   return c;
 }
 async function newSession(q,ctx,user,recovered=false){
@@ -118,6 +122,7 @@ async function signIn(ctx,b,signal){
 }
 async function publicAuth(q,ctx,action,b){
   if(action==='signup'||action==='reset'){
+    checkRegistration(action);
     const email=emailAddress(b.email);
     await limit('email:'+action+':'+email,5,600);
     const [u]=await q('SELECT generation FROM users WHERE email=$1 FOR UPDATE',[email]);
@@ -189,7 +194,10 @@ async function heartbeat(ctx,action){
   const sql=action==='active'
     ?`UPDATE sessions SET active=now(),touched=now() WHERE token=$1 AND user_id::text=$2 AND ${alive} AND NOT ${locked} RETURNING ${fields}`
     :`SELECT ${fields} FROM sessions WHERE token=$1 AND user_id::text=$2 AND ${alive}`;
-  const {rows:[s]}=await pool.query(sql,[ctx.sid,ctx.account]);
+  // Reuse the query plan on each connection. Every request still checks
+  // the current session row, including revocation, PIN and expiry.
+  const {rows:[s]}=await pool.query({name:action==='active'?'session-active':'session-poll',
+    text:sql,values:[ctx.sid,ctx.account]});
   if(!s&&action==='active'){
     const current=await heartbeat(ctx,'poll');
     if(current.locked)fail('Centlet is locked.',423);
