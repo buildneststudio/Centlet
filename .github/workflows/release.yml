@@ -170,9 +170,12 @@ jobs:
           zip -jq Centlet-Docker.zip compose.yaml "$setup/.env"
           test "$(unzip -Z1 Centlet-Docker.zip | sort)" = "$(printf '%s\n' .env compose.yaml | sort)"
           cp Centlet/compose.yaml .
-          sha256sum Centlet.zip Centlet-source.zip Centlet-Docker.zip compose.yaml .env.example > SHA256SUMS
+          # GitHub renames leading-dot assets. Use the public filename for checksums too.
+          cp .env.example default.env.example
+          assets=(Centlet.zip Centlet-source.zip Centlet-Docker.zip compose.yaml default.env.example)
+          sha256sum "${assets[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
-            --title "Centlet $GITHUB_REF_NAME" Centlet.zip Centlet-source.zip Centlet-Docker.zip compose.yaml .env.example SHA256SUMS
+            --title "Centlet $GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS
 
   private-installer:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.repository.private == true
