@@ -117,6 +117,7 @@ async function applySchema(db,role,singleLogin){
     CREATE TABLE IF NOT EXISTS records(
       user_id uuid REFERENCES users ON DELETE CASCADE, kind text, id text, position int NOT NULL,
       body text NOT NULL, fingerprint text NOT NULL, PRIMARY KEY(user_id,kind,id));
+    CREATE INDEX IF NOT EXISTS records_by_position ON records(user_id,kind,position);
     ALTER TABLE records ADD COLUMN IF NOT EXISTS reminder_read text;
     ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_due text;
     ALTER TABLE records ADD COLUMN IF NOT EXISTS warranty_read text;
@@ -142,6 +143,10 @@ async function applySchema(db,role,singleLogin){
       attachments boolean NOT NULL, status text NOT NULL DEFAULT 'queued',
       bytes bigint NOT NULL DEFAULT 0, entries integer NOT NULL DEFAULT 0, receipts integer NOT NULL DEFAULT 0,
       PRIMARY KEY(user_id,id));
+    ALTER TABLE account_copies ADD COLUMN IF NOT EXISTS failure text;
+    CREATE TABLE IF NOT EXISTS copy_progress(
+      user_id uuid,copy_id uuid,progress jsonb NOT NULL,updated timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY(user_id,copy_id),FOREIGN KEY(user_id,copy_id) REFERENCES account_copies ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS copy_links(
       user_id uuid,copy_id uuid,locator text NOT NULL,PRIMARY KEY(user_id,copy_id,locator),
       FOREIGN KEY(user_id,copy_id) REFERENCES account_copies ON DELETE CASCADE);
@@ -157,13 +162,18 @@ async function applySchema(db,role,singleLogin){
     END $cleanup$;
     DROP TRIGGER IF EXISTS detach ON files;
     CREATE TRIGGER detach AFTER DELETE ON files FOR EACH ROW EXECUTE FUNCTION mark_unused();
-    GRANT SELECT,INSERT,UPDATE,DELETE ON users,sessions,challenges,limits,mail,preferences,records,files,account_copies,copy_links,unused_files TO ${role};
+    GRANT SELECT,INSERT,UPDATE,DELETE ON users,sessions,challenges,limits,mail,preferences,records,files,account_copies,copy_progress,copy_links,unused_files TO ${role};
   `);
   await db.query('INSERT INTO key_check VALUES(true,$1) ON CONFLICT DO NOTHING',[keyProof()]);
   await verifyKey(db);
+  await db.query(`CREATE TABLE IF NOT EXISTS centlet_storage(singleton boolean PRIMARY KEY CHECK(singleton),id uuid NOT NULL);
+    ALTER TABLE centlet_storage ADD COLUMN IF NOT EXISTS paired boolean NOT NULL DEFAULT true;
+    GRANT SELECT ON centlet_storage TO ${role};
+    ALTER TABLE account_copies ADD COLUMN IF NOT EXISTS verified boolean NOT NULL DEFAULT false`);
+  const storageId=await require('./storage').bind(db);
   await require('./attachments').migrate(db);
   await db.query('ALTER TABLE files ALTER COLUMN locator SET NOT NULL, ALTER COLUMN wrapped_key SET NOT NULL');
-  for(const table of ['preferences','records','files','account_copies','copy_links','unused_files']){
+  for(const table of ['preferences','records','files','account_copies','copy_progress','copy_links','unused_files']){
     const check="user_id = nullif(current_setting('centlet.uid', true),'')::uuid";
     await db.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;
       ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
@@ -192,6 +202,8 @@ async function applySchema(db,role,singleLogin){
     ON CONFLICT(singleton) DO UPDATE SET version=excluded.version WHERE centlet_release.version<>excluded.version`,
     [require('../package.json').version]);
   await db.query('COMMIT');
+  await require('./storage').finishBinding(db);
+  process.send?.({storageId});
   if(previous.rowCount&&updated.rowCount&&process.send)process.send('updated');
 }
 module.exports={migrate};

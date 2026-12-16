@@ -275,7 +275,7 @@
     let drag;
     dialog.addEventListener('pointerdown', event => {
       if (!phone.matches || !event.isPrimary || event.button !== 0 || event.target.closest('button,a,input,select,textarea,label,[role="button"]') ||
-          !event.target.closest('.sheet-handle,.dialog-head')) return;
+          !event.target.closest('.sheet-handle,.dialog-head,.reader-head')) return;
       drag = {id:event.pointerId, start:event.clientY, time:event.timeStamp};
       dialog.setPointerCapture(event.pointerId);
     });

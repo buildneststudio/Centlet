@@ -102,6 +102,13 @@ test('Centlet account diagnostics and transactional audit',async t=>{
       assert.equal(pages[0].lines.length,50);
       const ids=new Set(pages.flatMap(r=>r.lines.map(x=>x.requestId)));
       assert.ok(events.every(x=>ids.has(x.trace)));assert.ok(!ids.has(foreign.trace));
+      const find=(query,offset=0,issues=false)=>ar('log-preview',{id:requestLog.id,offset,newest:true,query,issues});
+      const findById=await find(events[0].trace);
+      assert.equal(findById.lines.length,1);
+      assert.equal(findById.lines[0].requestId,events[0].trace);
+      assert.equal((await find(foreign.trace)).count,0);
+      assert.equal((await find('backup',50)).lines.length,11);
+      assert.equal((await find('save',0,true)).lines[0].status,409);
       assert.ok(!JSON.stringify(pages).includes('scope'));
       if(process.env.CENTLET_LOG_ADMIN_ID){
         const details=await ar('log-preview',{id:one.files.find(f=>f.category==='application').id,offset:0});

@@ -34,7 +34,7 @@
   const motion = window.CentletMotion;
   const appLock = window.CentletLock;
 
-  const {icon,esc} = window.CentletCloud;
+  const {icon,esc,glassButton} = window.CentletCloud;
   const state = () => store.get();
   const transaction = id => state().transactions.find(t=>t.id===id);
   const repayments = debt => debt.payments;
@@ -73,9 +73,9 @@
     openItem:(action,id)=> action==='warranty-detail'?warranties.detail(id):action==='subscription-detail'?subscriptionDetail(id):debtDetail(id)});
   const categoryFilter = id => {
     const source=page==='expenses'&&transactionSource!=='all'?sources.find(([key])=>key===transactionSource)[1]:'';
-    const label=(id ? 'Filter by category, '+esc(category(id).name) : 'Filter by category')+(source?', '+source:'');
-    return `<button class="icon-button tool-button filter-field ${id||source?'is-filtered':''}" data-action="filter-category"
-      aria-haspopup="dialog" aria-label="${label}" title="${label}">${icon('filter')}</button>`;
+    const label=(id ? 'Filter by category, '+category(id).name : 'Filter by category')+(source?', '+source:'');
+    return glassButton('filter',label,{className:'tool-button filter-field'+(id||source?' is-filtered':''),
+      'data-action':'filter-category','aria-haspopup':'dialog'});
   };
   const nav = [ ['overview', 'Home', 'home'], ['expenses', 'Transactions', 'wallet'], ['subscriptions', 'Subscriptions', 'calendar'], ['debts', 'Debts', 'layers'] ];
 
@@ -106,7 +106,7 @@
     if (view.debtDirection === 'owed') debtDirection = 'owed';
     if (view.debtTab === 'settled') debtTab = 'settled';
     if (page === 'settings' && Array.isArray(view.sections)) {
-      for (const id of ['cloud-account','preferences','reminders','category-settings','backups','logs']) {
+      for (const id of ['cloud-account','preferences','reminders','category-settings','backups','transfers','logs']) {
         if (view.sections.includes(id)) openSettings.add(id);
       }
       if (openSettings.has('backups') && ['saved','automatic'].includes(view.backupTab)) backupTab = view.backupTab;
@@ -332,8 +332,8 @@
     return `<div class="chart-area" role="group" aria-label="${title} chart, ${chart + 1} of ${chartTypes.length}" aria-roledescription="carousel">
       ${!chart&&state().budgetEnabled?`<label class="budget-toggle"><span class="switch"><input type="checkbox" id="budget-view" role="switch" autocomplete="off" ${allowances?'checked':''}><span></span></span>Budget</label>`:''}
       <div class="chart-tools">
-        ${!chart?`<button type="button" class="icon-button pdf-button chart-pdf" data-action="monthly-pdf" aria-label="View monthly PDF" title="View monthly PDF">${icon('pdf')}</button>`:''}
-        <button class="icon-button expand-report" data-action="expand-report" title="Open reports" aria-label="Open ${title} report">${icon('expand')}</button>
+        ${!chart?glassButton('pdf','View monthly PDF',{className:'pdf-button chart-pdf','data-action':'monthly-pdf'}):''}
+        ${glassButton('expand','Open '+title+' report',{className:'expand-report','data-action':'expand-report',title:'Open reports'})}
       </div>
       <div class="dial">
         ${allowances?budgets.ring(report.total,allowances.get('')):`<svg class="ring" viewBox="0 0 300 300" role="group" aria-label="${title} breakdown">
@@ -523,8 +523,7 @@
   function searchField(id,subject,value) {
     const label='Search '+subject;
     return `<div class="search-wrap compact-search${value?' is-open':''}">
-      <button class="icon-button tool-button" type="button" data-search-toggle aria-expanded="${!!value}" aria-controls="${id}"
-        title="${label}" aria-label="${label}">${icon('search')}</button>
+      ${glassButton('search',label,{className:'tool-button','data-search-toggle':'','aria-expanded':!!value,'aria-controls':id})}
       <input id="${id}" type="search" value="${esc(value)}" placeholder="${searchHint(id,label)}" aria-label="${label}" autocomplete="off" ${value?'':'inert'}>
       <button type="button" class="icon-button" data-close-search aria-label="Close search" title="Close search">${icon('close')}</button>
     </div>`;
@@ -668,13 +667,14 @@
       <div class="settings-column">
         ${window.CentletCloud.accountCard(settingsCard,openDialog,render,notify)}
         ${settingsCard('preferences','Preferences','settings','Currency, theme, tracking and PIN',prefs)}
-        ${settingsCard('reminders','Reminders','bell','Timing, browser, email and Telegram',reminders.settings())}
+        ${settingsCard('backups','Backup &amp; restore','cloud','Verified ZIP files and automatic backups',backups)}
+        ${settingsCard('logs','Logs','file','Review and download account diagnostics',
+          '<p class="section-description">Browse technical events for this account. Financial records, attachments and sign-in details stay out of diagnostic files.</p><div class="settings-actions"><button class="btn" data-action="browse-logs">Browse logs</button></div>')}
       </div>
       <div class="settings-column">
         ${settingsCard('category-settings','Categories','list',state().categories.length+' categories · Add, edit or remove',categories)}
-        ${settingsCard('backups','Backup &amp; restore','cloud','Personal ZIP files and automatic backups',backups)}
-        ${settingsCard('logs','Logs','file','Review and download account diagnostics',
-          '<p class="section-description">Browse technical events for this account. Financial records, attachments and sign-in details stay out of diagnostic files.</p><div class="settings-actions"><button class="btn" data-action="browse-logs">Browse logs</button></div>')}
+        ${settingsCard('reminders','Reminders','bell','Timing, browser, email and Telegram',reminders.settings())}
+        ${settingsCard('transfers','Import &amp; export','exchange','Excel, CSV and attachments',window.CentletCloud.transferSettings(openDialog,icon))}
       </div>
     </div>${window.CentletCloud.licenseNotice}`;
   }
@@ -684,8 +684,20 @@
     const expand=!openSettings.has(id);
     if(expand) openSettings.add(id); else openSettings.delete(id);
     button.setAttribute('aria-expanded',String(expand));
-    card.querySelector('.settings-drawer').inert=!expand;
+    const drawer=card.querySelector('.settings-drawer');
+    drawer.inert=!expand;
+    if(id==='backups')window.CentletCloud.watchBackups();
     rememberView();
+    if(expand){
+      const main=card.closest('main'),top=main.scrollTop;
+      Promise.allSettled(drawer.getAnimations().map(a=>a.finished)).then(()=>{
+        if(!card.isConnected||drawer.inert||main.scrollTop!==top)return;
+        const rect=card.getBoundingClientRect();
+        const bottom=Math.min(main.getBoundingClientRect().bottom,root.querySelector('.dock')?.getBoundingClientRect().top??innerHeight)-16;
+        const extra=Math.min(rect.bottom-bottom,rect.top-main.getBoundingClientRect().top);
+        if(extra>0)main.scrollBy({top:extra,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+      });
+    }
   }
   // Expense labels have different widths, including when they wrap on a phone.
   function alignExpenseTabs(){
@@ -786,7 +798,7 @@
     return `<section class="panel ledger-detail category-view">
       <header class="panel-header ledger-back"><button class="text-link" data-action="category-back">${icon('left')}${back}</button>
         <strong class="current-item" aria-hidden="true">${esc(name)}</strong>
-        <button type="button" class="icon-button pdf-button" data-action="budget-summary" aria-label="View filtered PDF" title="View filtered PDF">${icon('pdf')}</button></header>
+        ${glassButton('pdf','View filtered PDF',{className:'pdf-button','data-action':'budget-summary'})}</header>
       ${monthly.categoryDetail(month,id,entries,list,filtered,incoming)}
     </section>`;
   }
@@ -941,7 +953,7 @@
   function openDialog(title, body, setup, fromDock = false) {
     const content = `<div class="dialog-content">
       <div class="sheet-handle" aria-hidden="true"></div>
-      <div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button type="button" class="icon-button" data-close aria-label="Close">${icon('close')}</button></div>
+      <div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${glassButton('close','Close',{'data-close':''})}</div>
       ${body}</div>`;
     const report=dialogRoot.querySelector('dialog[open] .insights');
     if(report){
@@ -1678,7 +1690,7 @@
     if(tx||debt){
       add(tx&&!tx.subscriptionId?'Edit entry':'Edit payment','edit',show);
       const item=tx||debt.payments.find(p=>p.id===paymentId);
-      if(item?.attachments?.length)add('View attachments','paperclip',()=>receipts.preview(item.attachments,0,icon));
+      if(item?.attachments?.length)add('View attachments','paperclip',()=>receipts.preview(item.attachments,0));
       if(tx?.warranty)add('View warranty','shield',()=>warranties.detail(id));
       if(debt?.warranty)add('View warranty','shield',()=>warranties.detail(window.CentletWarranty.debtPurchase(debt).id));
       if(!recordView&&debt)add('View debt','layers',()=>debtDetail(id));
@@ -1689,7 +1701,7 @@
     }else if(action==='warranty-detail'){
       add('View warranty','shield',show);
       const files=warranties.lookup(id)?.attachments;
-      if(files?.length)add('View receipt','paperclip',()=>receipts.preview(files,0,icon));
+      if(files?.length)add('View receipt','paperclip',()=>receipts.preview(files,0));
       add(window.CentletWarranty.fromDebt(id)?'Edit debt':'Edit expense','edit',()=>warranties.edit(id));
     }else if(action==='subscription-detail'){
       const sub=state().subscriptions.find(r=>r.id===id);

@@ -93,7 +93,7 @@ window.createReminders = ({store,esc,icon,notify,render,openDialog,upcomingItems
     panel.setAttribute('aria-label','Reminders');
     panel.setAttribute('role','dialog');
     panel.innerHTML=`<div class="panel-header"><h2>Reminders</h2>
-      <button class="icon-button" aria-label="Close reminders">${icon('close')}</button></div>
+      ${cloud.glassButton('close','Close reminders')}</div>
       <p class="section-description">${items.length?'Due soon or overdue':'No reminders due right now.'}</p>
       ${reminderRows(items)}`;
     const close=topbarPopover(button,panel);

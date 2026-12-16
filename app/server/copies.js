@@ -24,8 +24,10 @@ async function schedule(q,id,p){
     [id,unit,p.messages.zone,unit==='hour'?0:hour,minute]);
 }
 async function list(q,id,p){
-  const items=await q(`SELECT id,created,automatic,attachments,status,bytes,entries,receipts FROM account_copies
-    WHERE user_id=$1 AND status<>'upload' ORDER BY created DESC`,[id]);
+  const items=await q(`SELECT id,created,automatic,attachments,verified,status,bytes,entries,receipts,
+    failure,request_id AS "requestId",progress,updated FROM account_copies c
+    LEFT JOIN copy_progress j ON c.user_id=j.user_id AND c.id=j.copy_id AND c.status='queued'
+    WHERE c.user_id=$1 AND c.status<>'upload' ORDER BY created DESC`,[id]);
   const [u]=await q('SELECT copy_due FROM users WHERE id=$1',[id]);
   return {items,plan:p.copy_plan||defaults,next:u.copy_due,zone:p.messages.zone};
 }
@@ -40,6 +42,7 @@ async function clearUpload(q,id){
 }
 async function action(q,ctx,id,p,action,b){
   if(action==='copy-list')return list(q,id,p);
+  await storage.guard();
   if(action==='copy-plan'){
     p.copy_plan=plan(b);
     await q('UPDATE preferences SET copy_plan=$2 WHERE user_id=$1',[id,p.copy_plan]);
@@ -81,17 +84,26 @@ async function action(q,ctx,id,p,action,b){
     await limit('restore-zip:'+id,10,600);
     if(b.rev!==p.rev)fail('Your account has changed. Reload before restoring.',409);
     if(b.confirm!==true)fail('Confirm the restore first.');
-    try{await archive.restore(q,id,copy,p);}
+    const start=performance.now();
+    const details=()=>({phase:'restore',bytes:Number(copy.bytes),format:'zip',durationMs:Math.ceil(performance.now()-start)});
+    let restored;
+    try{restored=await archive.restore(q,id,copy,p);}
     catch(e){
+      logs.record('restore_result','error',{...details(),outcome:'failed',error:e,code:e.code||'INVALID_ARCHIVE'});
       if(e.status)throw e;
       fail('Could not restore this ZIP. Check the file and try again. Your data is unchanged.');
     }
     if(copy.status==='upload')await clearUpload(q,id);
     const [prefs]=await q('SELECT messages,copy_plan FROM preferences WHERE user_id=$1',[id]);
     await schedule(q,id,prefs);
+    logs.after(q,'restore_result',{...details(),...restored});
     return {restored:true};
   }
-  if(action==='copy-download'&&copy.status==='ready')return {bytes:Number(copy.bytes),created:copy.created};
+  if(action==='copy-download'&&copy.status==='ready'){
+    const bytes=Number(copy.bytes);
+    await storage.checkArchive(id,b.id,bytes);
+    return {bytes,created:copy.created,verified:copy.verified};
+  }
   fail('Backup unavailable.',404);
 }
 
@@ -100,13 +112,13 @@ async function action(q,ctx,id,p,action,b){
 async function download(res,uid,cid,info,include){
   const date=info.created.toISOString().slice(0,19).replaceAll(':','-');
   const query=fn=>transaction(async q=>{await scope(q,uid);return fn(q);});
-  if(include){
+  if(include&&!info.verified){
     res.writeHead(200,{'Content-Type':'application/zip',
       'Content-Disposition':'attachment; filename="Centlet-complete-'+date+'.zip"'});
     return pipeline(archive.complete(uid,cid,info.bytes,query),res);
   }
   res.writeHead(200,{'Content-Type':'application/zip','Content-Length':info.bytes,
-    'Content-Disposition':'attachment; filename="Centlet-'+date+'.zip"'});
+    'Content-Disposition':'attachment; filename="Centlet-'+(info.verified?'complete-':'')+date+'.zip"'});
   const abort=new AbortController();
   res.once('close',()=>abort.abort());
   for(let i=0;i*archive.PART<info.bytes;i++){
@@ -140,36 +152,62 @@ async function claim(q){
     }
   }
 }
+// Publish on a separate connection so refreshes can read progress before
+// the repeatable-read transaction commits the verified, downloadable ZIP.
+function publish(id,cid,progress){
+  return transaction(async q=>{
+    await scope(q,id);
+    await q(`INSERT INTO copy_progress(user_id,copy_id,progress) VALUES($1,$2,$3)
+      ON CONFLICT(user_id,copy_id) DO UPDATE SET progress=excluded.progress,updated=now()`,[id,cid,progress]);
+  });
+}
+function failureCode(error,phase){
+  if(['ENOSPC','EDQUOT','53100'].includes(error.code))return 'SPACE';
+  if(['EACCES','EROFS','EPERM'].includes(error.code))return 'PERMISSION';
+  if(error.status===503)return 'STORAGE_MISMATCH';
+  if(error.code==='ZIP_LIMIT')return 'ZIP_LIMIT';
+  if(error.status===404||phase==='files')return 'ATTACHMENT';
+  if(phase==='verify')return 'VERIFY_FAILED';
+  if(error.status===400)return 'RECORD_INVALID';
+  return 'BACKUP_FAILED';
+}
 async function work({id,cid}){
   const start=performance.now();
   logs.bind(id);
-  let event='backup_job',pruned=0;
+  let event='backup_job',pruned=0,last={phase:'queued'};
   try{
     const completed=await transaction(async q=>{
       await q('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await scope(q,id);
-      const [copy]=await q("SELECT * FROM account_copies WHERE user_id=$1 AND id=$2 AND status='queued' FOR UPDATE SKIP LOCKED",[id,cid]);
+      // Allow the progress row's foreign-key check, while keeping other workers out.
+      const [copy]=await q("SELECT * FROM account_copies WHERE user_id=$1 AND id=$2 AND status='queued' FOR NO KEY UPDATE SKIP LOCKED",[id,cid]);
       if(!copy)return;
       event=copy.automatic?'automatic_backup':'manual_backup';
       const [p]=await q('SELECT settings,messages,copy_plan FROM preferences WHERE user_id=$1',[id]);
-      await archive.write(q,id,copy,p);
+      const summary=await archive.write(q,id,copy,p,async progress=>{
+        if(progress.phase!==last.phase)logs.record('backup_stage','info',{outcome:'started',...progress});
+        last=progress;
+        await publish(id,cid,progress);
+      });
       if(copy.automatic){
         const removed=await q(`DELETE FROM account_copies WHERE user_id=$1 AND automatic AND status='ready' AND id IN
           (SELECT id FROM account_copies WHERE user_id=$1 AND automatic AND status='ready' ORDER BY created DESC OFFSET $2) RETURNING id,status`,[id,p.copy_plan.keep]);
         storage.removeAfterCommit(q,id,removed);
         pruned=removed.length;
       }
-      return true;
+      return summary;
     });
-    if(completed)logs.record(event,'info',{outcome:'ok',durationMs:Math.ceil(performance.now()-start),pruned});
+    if(completed)logs.record(event,'info',{outcome:'ok',durationMs:Math.ceil(performance.now()-start),pruned,...completed});
   }catch(e){
     const retry=e.code==='40001';
-    logs.record(event,retry?'warn':'error',{outcome:retry?'retry':'failed',durationMs:Math.ceil(performance.now()-start),code:e.code});
+    const failure=failureCode(e,last.phase);
+    logs.record(event,retry?'warn':'error',{outcome:retry?'retry':'failed',durationMs:Math.ceil(performance.now()-start),
+      error:e,code:e.code||failure,reason:failure,...last});
     if(retry)return;
     console.error('Account backup failed');
     await transaction(async q=>{
       await scope(q,id);
-      await q("UPDATE account_copies SET status='failed' WHERE user_id=$1 AND id=$2 AND status='queued'",[id,cid]);
+      await q("UPDATE account_copies SET status='failed',failure=$3 WHERE user_id=$1 AND id=$2 AND status='queued'",[id,cid,failure]);
     });
   }
   await transaction(async q=>{

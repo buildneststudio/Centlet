@@ -92,7 +92,7 @@ window.CentletCloud=(()=>{
     if(step&&['verify','finish','factor-login','confirm-factor'].includes(route))headers['X-Centlet-Step']=step;
     if(route==='copy-part')Object.assign(headers,{'Content-Type':'application/octet-stream','X-Copy':values.id,'X-Offset':values.offset});
     const url='/cloud-api/'+route;
-    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(route==='copy-restore'?1800000:route==='currency'?180000:route==='save'?60000:35000)]);
+    const signal=AbortSignal.any([lifetime.signal,AbortSignal.timeout(route==='copy-restore'?1800000:route==='currency'||route.startsWith('import-')?180000:route==='save'?60000:35000)]);
     const body=route==='copy-part'?values.data:JSON.stringify(values);
     const response=route==='save'&&values.files?.length&&progress
       ?await upload(url,headers,body,signal,progress)
@@ -102,7 +102,9 @@ window.CentletCloud=(()=>{
       if(response.status===401)retire();
       if(response.status===423)reload();
       const message=(await response.json().catch(()=>null))?.error;
-      throw Object.assign(Error(message||'Request failed. Please try again.'),{status:response.status});
+      const ref=response.headers.get('X-Request-Id')?.slice(0,8);
+      const reference=ref&&response.status>=500?' Reference '+ref:'';
+      throw Object.assign(Error((message||'Request failed. Please try again.')+reference),{status:response.status});
     }
     const data=await response.json();
     if(stopped)throw Error('Session ended.');
@@ -285,5 +287,5 @@ window.CentletCloud=(()=>{
     window.addEventListener('online',poll);
     setInterval(()=>{if(expired())lock();else if(Date.now()-previous>=20000)poll();},1000);
   }
-  return Object.assign(cloud,{api,reload,retire,logout,currency,backupAction,download,change,commit,monitor,announce:()=>bus?.postMessage('reload')});
+  return Object.assign(cloud,{api,toData,reload,retire,logout,currency,backupAction,download,change,commit,monitor,announce:()=>bus?.postMessage('reload')});
 })();

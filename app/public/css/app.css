@@ -11,6 +11,10 @@
   --edge: inset 0 2px 3px #fff, inset 1px -2px 4px #ffffffdc, 0 8px 24px #2a65c733,0 2px 6px #5c93ea29;
   --lens: linear-gradient(130deg,#ffffff96,#b9d9ff94);
   --lens-edge: inset 0 1px 3px #fff,0 3px 12px #4183ee50,inset 0 -1px 2px #ffffffc9;
+  --action-size:44px;
+  --action-glass:linear-gradient(147deg,#fffffff2,#ecf5ffdb 47%,#deedffeb);
+  --action-rim:#d1e3ff;
+  --action-shadow:inset 0 1px 2px #fffc,inset 0 0 0 1px #ffffff73,0 3px 10px #174eae17;
   --hair: #dce6f2; --gutter: clamp(20px,2.2vw,34px);
   --fs: clamp(15px,1.43vw,22px);
   --title: clamp(19px,1.56vw,22px);
@@ -41,6 +45,9 @@ html[data-theme="dark"] {
   --card-shadow:0 4px 18px #0002; --shadow:0 18px 60px #0008;
   --glass:#272729; --menu-bg:var(--glass); --edge:inset 0 1px 4px #ffffff0e,0 6px 20px #0002;
   --lens:#111113; --lens-edge:inset 0 1px 1px #ffffff10;
+  --action-glass:linear-gradient(147deg,#283848db,#202e3cde 47%,#192738ed);
+  --action-rim:#344960;
+  --action-shadow:inset 0 1px 1px #ffffff12,0 3px 10px #0002;
 }
 * {box-sizing:border-box}
 html {
@@ -109,6 +116,18 @@ svg {display:block;flex-shrink:0}
 .icon-button {border-radius:12px;width:44px;height:44px;color:var(--muted);transition:background .2s,color .2s}
 .icon-button:hover,.icon-button.chosen {background:var(--soft);color:var(--blue)}
 .icon-button .icon {width:22px;height:22px}
+/* Search, filters and sheet actions share one circular glass surface. */
+.icon-button.glass-action {
+  flex:none;width:var(--action-size);height:var(--action-size);border-radius:50%;
+  color:var(--blue);background:var(--action-glass);border:1px solid var(--action-rim);
+  box-shadow:var(--action-shadow);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)
+}
+.glass-action:disabled {opacity:.45}
+.glass-action:is(.is-filtered,[aria-expanded=true]) {border-color:var(--blue);background:var(--blue-soft)}
+@media(hover:hover) {
+  .glass-action:enabled:hover {filter:brightness(.966)}
+  [data-theme=dark] .glass-action:enabled:hover {filter:brightness(1.17)}
+}
 .utilities .icon {width:clamp(24px,2.2vw,34px);height:auto;stroke-width:1.7}
 .month-picker,.current-label {font-size:clamp(21px,2vw,32px);font-weight:700;letter-spacing:-.03em}
 .month-picker span {min-width:11.1em;text-align:center}
@@ -329,7 +348,6 @@ dialog::backdrop { background: rgba(20, 30, 45, .48); }
 .dialog-content { --sheet-x:28px;--sheet-y:27px;padding:var(--sheet-y) var(--sheet-x) }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 21px; }
 .dialog-head h2 { margin: 0; font-size: 24px; letter-spacing: -.035em; }
-.dialog-head .icon-button { margin: -8px -8px -8px 0; }
 .form-stack { display: grid; gap: 17px; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .field-label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 650; }
@@ -490,7 +508,6 @@ dialog::backdrop { background: rgba(20, 30, 45, .48); }
 .entry-row:active,.debt-card:active {background:var(--soft);transform:scale(.992)}
 .category-choice {min-height:38px;border-radius:13px;line-height:1.25;font-size:13px;background:var(--soft);overflow-wrap:anywhere;text-align:left}
 .category-choice.selected {background:var(--blue-soft);box-shadow:inset 0 0 0 1px var(--blue);border-color:transparent}
-.dialog-head .icon-button {border-radius:50%;background:var(--soft);margin:0;width:34px;height:34px}
 .dialog-head {margin-bottom:16px}
 .form-stack .field-label {font-size:14px}
 .form-stack input:not([type=checkbox]):not([type=radio]):not([type=file]),.form-stack select {border-radius:13px}
@@ -549,7 +566,6 @@ dialog.closing {pointer-events:none}
   .sheet-handle::before {content:"";width:43px;height:5px;border-radius:9px;background:var(--muted);opacity:.36}
   .dialog-content .form-stack {gap:13px}
   .dialog-head h2 {font-size:23px}
-  .dialog-head .icon-button::before {content:"";position:absolute;width:44px;height:44px}
   .category-choice {gap:5px;font-size:12px;padding:7px 9px}
   .form-actions .btn-primary {flex:1.5}
   .form-actions .btn {padding-inline:5px}
@@ -646,7 +662,7 @@ dialog.closing {pointer-events:none}
    scrolls, so a slide or an intermediate height cannot create scrollbars. */
 #dialog-root > dialog {overflow:clip}
 #dialog-root > dialog > .dialog-content {
-  max-height:inherit;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:62px
+  max-height:inherit;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:calc(var(--action-size) + 28px)
 }
 #dialog-root .dialog-head {
   position:sticky;top:calc(-1 * var(--sheet-y));z-index:2;padding-block:9px;margin-block:-9px 7px
@@ -844,8 +860,6 @@ dialog,#dialog-root > dialog > .dialog-content {scroll-padding-bottom:68px}
   width:12px;height:12px;transform:translateX(-50%) rotate(45deg);border:solid var(--border);border-width:1px 0 0 1px;
   background:color-mix(in srgb,var(--surface) 87%,var(--soft))}
 .reminder-popover h2 {font-size:20px}
-.reminder-popover .icon-button {background:var(--soft);width:30px;height:30px;border-radius:50%}
-.reminder-popover .icon-button .icon {width:18px}
 .reminder-popover .entry-list {overflow:auto;overscroll-behavior:contain;max-height:52dvh}
 .reminder-popover .section-description {margin:3px 0 9px;font-size:14px}
 .alert-bell i[hidden] {display:none}
@@ -1004,20 +1018,15 @@ select[hidden] {display:none!important}
 .list-tools,.debt-controls,.plan-controls {display:flex;align-items:center;gap:12px;min-width:0}
 .list-tools {margin-left:auto;justify-content:flex-end;font-size:16px;flex:1 1 102px}
 .compact-search.search-wrap {
-  flex:0 1 auto;display:flex;align-items:center;height:var(--tool-height,44px);
-  min-width:var(--tool-width,44px);width:var(--tool-width,44px);max-width:100%;
-  border-radius:14px;transition:width .25s cubic-bezier(.22,.8,.24,1)
+  flex:0 1 auto;display:flex;align-items:center;height:var(--action-size);
+  min-width:var(--action-size);width:var(--action-size);max-width:100%;
+  border-radius:24px;transition:width .25s cubic-bezier(.22,.8,.24,1)
 }
 .compact-search.search-wrap.is-open {width:min(268px,100%)}
-.tool-button.icon-button {
-  flex:none;min-width:var(--tool-width,44px);width:var(--tool-width,44px);height:var(--tool-height,44px);display:grid;place-items:center;
-  border-radius:14px;border:1px solid var(--border);color:var(--muted);background:var(--surface)
-}
 .compact-search .tool-button {position:absolute;right:0;z-index:1}
-.tool-button .icon {position:static;width:21px;height:21px;stroke-width:2;color:inherit}
-.tool-button:hover,.tool-button.is-filtered {background:var(--blue-soft);color:var(--blue)}
-.tool-button.is-filtered {border-color:var(--blue);position:relative}
-.tool-button.is-filtered::after {content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:currentColor}
+.tool-button .icon {position:static;width:20px;height:20px;stroke-width:2;color:inherit}
+.tool-button.is-filtered {position:relative}
+.tool-button.is-filtered::after {content:"";position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:currentColor}
 .ledger-panel .list-tools {gap:8px;flex-basis:208px}
 .segmented[data-group="expense-view"] {width:100px;margin-right:4px}
 .ledger-panel .segmented[data-group="expense-view"] button {display:grid;place-items:center;min-width:0;min-height:36px;padding:0}
@@ -1038,15 +1047,16 @@ select[hidden] {display:none!important}
 }
 /* The magnifier stays on the trailing edge as the field grows to the left. */
 .compact-search.search-wrap input[type=search]:not([type=checkbox]) {
-  position:absolute;right:0;width:100%;height:100%;min-height:0;font-size:16px;padding:0 var(--tool-width,44px);
+  position:absolute;right:0;width:100%;height:100%;min-height:0;font-size:16px;padding:0 var(--action-size);border-radius:inherit;
   background:color-mix(in srgb,var(--soft) 47%,var(--surface))
 }
 .compact-search input::-webkit-search-cancel-button {display:none}
 .compact-search input[inert],.compact-search:not(.is-open) [data-close-search] {display:none}
-.compact-search [data-close-search] {position:absolute;left:0;width:var(--tool-width,44px);height:100%;border-radius:14px}
+.compact-search [data-close-search] {position:absolute;left:0;width:var(--action-size);height:100%;border-radius:50%}
 .compact-search [data-close-search] .icon {width:18px;height:18px;stroke-width:2}
 .compact-search.is-open .icon-button {
-  border:0;background:transparent;box-shadow:none;color:var(--muted);outline-offset:-4px
+  border:0;background:transparent;box-shadow:none;color:var(--muted);outline-offset:-4px;
+  -webkit-backdrop-filter:none;backdrop-filter:none
 }
 .compact-search.is-open [data-close-search]:hover {color:var(--text)}
 @media(prefers-reduced-motion:no-preference) {
@@ -1081,7 +1091,7 @@ select[hidden] {display:none!important}
   .ledger-controls .list-tools > * {pointer-events:auto}
   .ledger-controls:has(.compact-search.is-open) .panel-header {opacity:0;transition-delay:0s}
   .list-tools .compact-search.search-wrap.is-open {width:100%;max-width:100%}
-  .ledger-controls .compact-search.search-wrap.is-open {width:calc(100% - var(--tool-space) + var(--tool-width))}
+  .ledger-controls .compact-search.search-wrap.is-open {width:calc(100% - var(--tool-space) + var(--action-size))}
   .records .plan-controls {display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
   .records .rollup {margin-bottom:10px}
   .debt-controls {width:100%;display:grid;grid-template-columns:1.16fr 1fr}
@@ -1103,8 +1113,11 @@ select[hidden] {display:none!important}
 .settings-column {display:grid;gap:var(--inset);min-width:0;grid-template-columns:minmax(0,1fr)}
 @media(max-width:900px) {
   .settings-column {display:contents}
-  .settings-grid .reminders {order:1}
-  .settings-grid .backups {order:2}
+  .settings-grid .preferences {order:1}
+  .settings-grid .reminders {order:2}
+  .settings-grid .backups {order:3}
+  .settings-grid .transfers {order:4}
+  .settings-grid .logs {order:5}
 }
 .settings-grid .section-panel {padding:0;min-width:0;border-radius:22px}
 .settings-grid .section-heading {font-size:20px;margin:0}
@@ -1136,7 +1149,7 @@ select[hidden] {display:none!important}
   .setting-glyph {width:40px;height:40px;border-radius:13px}
   .setting-glyph .icon {width:21px;height:21px}
   .settings-body {margin-inline:16px}
-  .category-head {gap:8px;--tool-width:38px}
+  .category-head {gap:8px}
   .category-head .text-link {font-size:14px}
 }
 
@@ -1176,14 +1189,14 @@ select[hidden] {display:none!important}
 .file-actions .icon {width:17px}
 .file-actions [data-remove-file]:hover {background:var(--soft);color:var(--outgoing)}
 /* Report shortcuts and PDF downloads use the same outline at every breakpoint. */
-.icon-button.pdf-button,.chart-tools .expand-report {
-  position:relative;flex:none;width:36px;height:36px;border-radius:11px;
+.file-actions .pdf-button {
+  position:relative;flex:none;width:36px;height:36px;border-radius:50%;
   background:var(--soft);color:var(--blue)
 }
 .icon-button.pdf-button .icon,.thumb .pdf-thumb {width:25px;height:25px;stroke-width:1.85}
-.icon-button.pdf-button:is(:hover,:focus-visible),.chart-tools .expand-report:is(:hover,:focus-visible) {background:var(--blue-soft)}
+.file-actions .pdf-button:is(:hover,:focus-visible) {background:var(--blue-soft)}
 @media(pointer:coarse), (max-width:900px) {
-  :is(.icon-button.pdf-button,.chart-tools .expand-report)::before {
+  .file-actions .pdf-button::before {
     content:"";position:absolute;width:44px;height:44px
   }
   .file-actions:has(.pdf-button) {gap:5px}
@@ -1207,7 +1220,6 @@ select[hidden] {display:none!important}
 .picker-panel[data-side].category-sheet .choice-list {height:auto;max-height:294px}
 .picker-panel[data-side].category-sheet .choice-list button {min-height:41px;padding-block:4px}
 .picker-panel[data-side].date-sheet .dialog-head {margin-bottom:4px}
-.picker-panel[data-side].date-sheet .dialog-head .icon-button {width:30px;height:30px}
 .date-sheet[data-side] .calendar-grid {margin:4px 0;gap:1px 0}
 .date-sheet[data-side] .calendar-grid span {font-size:12px;padding:2px 0}
 .date-sheet[data-side] .calendar-grid button {width:27px;font-size:14px}

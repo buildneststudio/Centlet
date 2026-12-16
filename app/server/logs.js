@@ -4,6 +4,10 @@ const {randomUUID}=require('node:crypto');
 const {version,project,categories,route,levels,uuid,tag,frames}=require('./log-schema');
 const {createStore}=require('./log-files');
 const context=new AsyncLocalStorage();
+// Bulk operations can legitimately take minutes. Their durations remain in
+// Requests, but elapsed time alone shouldn't turn a verified result into a warning.
+const bulk=new Set(['zip-download','copy-restore','export_download','import-preview','import-commit','archive_download']);
+const detailed=new Set(['import-preview','import-commit','export_download']);
 const current=()=>context.getStore();
 const trace=(fn,id)=>context.run({requestId:uuid(id)?id:randomUUID()},fn);
 // Bind only from a server-verified session, account lookup or claimed job.
@@ -69,17 +73,18 @@ function createLogger({role,root='/storage/logs',level='info',days=30,compressio
   }
   function request(action,status,durationMs,outcome,code){
     action=route(action);
-    const severity=status>=500?'error':status>=400||outcome==='denied'||durationMs>2000?'warn':'info';
+    const slow=durationMs>2000&&!bulk.has(action);
+    const severity=status>=500?'error':status>=400||outcome==='denied'||slow?'warn':'info';
     const result=status===429?'limited':status===499?'cancelled':status>=400?'failed':outcome||'ok';
     const v={action,status,durationMs,outcome:result,code};
-    if(severity==='info'&&['poll','active','config','copy-part'].includes(action))return;
+    if(severity==='info'&&['poll','active','config','copy-part','copy-list','export-status'].includes(action))return;
     record('request',severity,v);
     const ctx=current();
     if(ctx?.queries)record('request_detail','debug',{action,count:ctx.queries,durationMs:Math.ceil(ctx.queryMs),outcome:result});
-    if(categories.has(action)&&!['copy-list','security'].includes(action))record(action,severity,v);
+    if(categories.has(action)&&action!=='security'&&(status>=400||!detailed.has(action)))record(action,severity,v);
     if(status===429)record('rate_limited','warn',v);
     if([401,403,423].includes(status)||result==='denied')record('unauthorized','warn',v);
-    if(durationMs>2000)record('slow_request','warn',v);
+    if(slow)record('slow_request','warn',v);
     if(action==='file'&&status>=400)record('attachment_read',severity,v);
   }
   async function drain(){

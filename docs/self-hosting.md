@@ -125,6 +125,10 @@ The web container mounts `${CENTLET_STORAGE:-./storage}` at `/storage`. This is 
 
 `centlet.config` identifies the storage format. Use `.env` to set the location. To move the files, stop Centlet with `docker compose stop`, copy the entire folder preserving permissions, then set `CENTLET_STORAGE` to the new absolute path in `.env`. Use forward slashes on Windows, for example `CENTLET_STORAGE=D:/Finance/storage`. Run `docker compose up -d --wait`. Check an attachment and a saved backup before removing the previous copy. Replacing the path alone leaves files at the old location.
 
+**Storage protection during updates**. Keep the original `.env` and mount. The first upgrade checks for matching account folders if the database has uploads or saved backups. Centlet pairs PostgreSQL with `centlet.storage-id` in the storage root, `uploads/` and `backups/`. Copy all three files with the data. Startup stops if a paired folder is missing or belongs to another database. A missing marker during use also blocks writes. This protects against an accidental change of mount. It cannot prevent host-side deletion, detect an older copy of the same folder or recreate files already lost.
+
+If startup reports a storage mismatch, stop the web service and check `CENTLET_STORAGE`, your Compose project directory and the database selection. Restore the complete matching folder and permissions, then run `docker compose up -d --wait`. Never create or copy marker files on their own to bypass the check. When the original folder is lost, restore a verified account ZIP on a fresh installation or recover the complete installation from matching backups.
+
 ## Service logs
 
 Open **Settings → Logs → Browse logs** to review your own diagnostics. Select files or categories and choose **Download selected**. This creates a local `.tar.gz` archive. Centlet sends nothing to support automatically.
@@ -141,13 +145,15 @@ The default private folder is outside the project. On Windows, paste `%USERPROFI
 
 **For one account**, open **Settings → Backup & restore**. Only the current account is included.
 
-1. Select **New backup** to save your records, categories, subscriptions, debts, payment history, display preferences, reminder timing and file links. Sign-in details, sessions, app locks, bot credentials and delivery permissions stay with the destination account.
-2. In **Manage backups → Saved**, select **Download** to get a portable account ZIP. Copy the corresponding `uploads/<account ID>/` folder separately, or enable **Include attachments** before downloading. A complete ZIP contains `database.zip` and `attachments/`. The portable ZIP contains readable records and attachment keys. Store it privately.
-3. To restore, select **Restore** on a saved copy or **Restore from file** for an account ZIP. For a complete download, extract it first and select `database.zip`. Older JSON exports up to 80 MiB are still accepted. Confirm the account before replacing its records.
-4. Copy the contents of `attachments/` into the destination `uploads/<account ID>/` shown in Settings, preserving its year, month and subfolders. This can happen before or after restoring the database. If a file is unavailable, restore the matching encrypted file and reopen it. No database reimport is needed.
-5. **Automatic** schedules hourly, daily or Monday backups in your reminder time zone. Keep 1–100 automatic copies. Successful backups prune older automatic copies. Up to 20 manual backups stay until deleted. Account ZIPs are limited to 16 GiB, 500,000 records per type and 500,000 file references. Copies on the same disk cannot protect against disk failure. Keep an off-host copy of both parts.
+1. Select **New backup**. The account ZIP includes records, categories, budgets, payment history, subscriptions, debts, warranties, display preferences, reminder timing and the actual encrypted attachments. Credentials, sessions, PINs, delivery permissions, connected bots and audit history stay outside the ZIP.
+2. The backup runs on the server. You can close the page, refresh or sign out. Reopen **Manage backups → Saved** to see the current stage. Progress counts records, then files, then bytes verified. Centlet checks references, file hashes, decryption and formats, then reads the encrypted ZIP back and compares its SHA-256 digest to the original stream. Wait for **Verified** before downloading. A missing or damaged file fails the backup. Use its reference in [Backups logs](diagnostics.md) to investigate. Failed automatic jobs preserve the last good copy. Test a restore periodically.
+3. Choose **Download** and keep a protected copy off the server. The server encrypts saved backups. **Downloaded ZIPs contain readable records and the keys for their attachments.** Anyone with the file can recover the contents. Encrypt your off-site storage.
+4. Choose **Restore** on a saved copy or **Restore from file** and select the verified ZIP directly. Confirm the destination account first. Restoring replaces its financial records and preferences. Centlet verifies the archive and recovers its files in that account. A malformed archive rolls back the changes.
+5. **Automatic** schedules hourly, daily or Monday backups in your reminder time zone. Keep 1–100 automatic copies and up to 20 manual backups. Each verified copy includes its own files, so budget disk space for the entire retention period. Account ZIPs are limited to 16 GiB, 1,000,000 transactions, 500,000 records per other type and 500,000 file references. These are archive limits. The browser still loads the active ledger into memory.
 
-Deleted attachments remain available for saved backups that reference them. Unreferenced files become eligible for cleanup after 24 hours. Downloaded account ZIPs alone do not keep their files on the host.
+**Older backups** appear as **Legacy**. They still need the original encrypted files. Use **Include files in older downloads** to package available host files with a legacy ZIP. For these older two-part downloads, extract the archive and restore `database.zip`. Copy the contents of `attachments/` into the destination's `uploads/<account ID>/` with the year and month folders intact. Restore from an earlier host copy if a file was already missing. Old JSON backups up to 80 MiB are also supported.
+
+Legacy saved backups keep their linked objects on the host. Unreferenced objects become eligible for cleanup after 24 hours. Verified backups have independent copies. [Excel and CSV exports](using-centlet.md#import-and-export) are for reading and moving selected records.
 
 **For an external database**, follow [external backup and recovery](#back-up-and-restore-external-postgresql).
 
@@ -200,7 +206,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.3` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
+With the default `latest` tag, the next pull picks up the most recent tested push to `main`. To update Centlet alone, use `docker compose pull web` for the first command. For a fixed release, set `CENTLET_VERSION=0.2.4` in `.env` and pull again. Check release notes for configuration or migration requirements. A previous image alone cannot undo database changes.
 
 The first upgrade from database attachments writes and verifies the files on the host before committing the schema change. Allow enough disk space and time for the migration. For an upgrade from the old five-service layout, remove retired containers with `--remove-orphans` only if this Compose project is dedicated to Centlet.
 

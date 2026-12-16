@@ -47,7 +47,7 @@ window.createPickers = ({store, icon, esc, formatDate}) => {
     d.className = 'picker-panel ' + kind;
     d.setAttribute('aria-label', title);
     d.innerHTML = `<div class="dialog-content"><div class="dialog-head"><h2>${esc(title)}</h2>
-      <button class="icon-button" data-close aria-label="Close picker">${icon('close')}</button></div>${content}</div>`;
+      ${window.CentletCloud.glassButton('close','Close picker',{'data-close':''})}</div>${content}</div>`;
     document.body.append(d);
     d.onclose = () => d.remove();
     show(d);
@@ -167,7 +167,8 @@ window.createPickers = ({store, icon, esc, formatDate}) => {
           return `<span class="currency-flag" aria-hidden="true" style="background-position:${i%15*100/14}% ${Math.floor(i/15)*10}%"></span>`;
         }
         const symbols={light:'sun',dark:'moon',system:'desktop',owe:'outgoing',owed:'incoming',once:'check',expense:'wallet',income:'income'};
-        const symbol=zone||currency?'globe':symbols[o.value]||(field.name==='minutes'?'lock':'calendar');
+          const sectionIcon={transactions:'wallet',subscriptions:'calendar',debts:'layers',payments:'wallet',warranties:'shield'};
+          const symbol=field.id==='transfer-kind'?sectionIcon[o.value]:zone||currency?'globe':symbols[o.value]||(field.name==='minutes'?'lock':'calendar');
         return `<span class="entry-icon" style="--tint:var(--${direction?'flow':'blue'})">${icon(symbol)}</span>`;
       }
       const button=document.createElement('button');

@@ -297,10 +297,14 @@ button.ins-row:hover {color:var(--blue)}
   .ins-period > .icon {display:none}
   .ins-period .select-trigger {padding-inline:7px;gap:3px}
 }
-@media (max-width:350px) {
-  #dialog-root .dialog-content:has(.insights) h2 {font-size:21px}
+@media (max-width:375px) {
+  #dialog-root .dialog-content:has(.insights) .dialog-head {gap:6px}
+  #dialog-root .dialog-content:has(.insights) h2 {font-size:clamp(20px,6.25vw,23px)}
   .ins-switch {gap:4px}
   .ins-switch .icon {width:18px;height:18px}
+}
+@media (max-width:350px) {
+  #dialog-root > dialog > .dialog-content:has(.insights) {--sheet-x:12px}
   .ins-period .select-trigger {font-size:12px;padding-inline:5px}
 }
 /* Animate chart geometry once per view. Keep the scales and labels still. */

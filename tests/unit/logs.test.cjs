@@ -19,6 +19,25 @@ async function fixture(t,options={}){
   const rows=async k=>(await fs.readFile(path(k),'utf8')).trim().split('\n').map(JSON.parse);
   return {...make(),make,root,path,rows,advance:ms=>{time+=ms;}};
 }
+test('backup and transfer traces keep safe counters and suppress successful polling noise',async t=>{
+  const log=await fixture(t);
+  as(alice,()=>{
+    for(const name of ['copy-list','export-status'])log.request(name,200,14);
+    log.request('export_download',200,18000);
+    log.record('export_result','info',{outcome:'ok',format:'xlsx',records:25000,files:2,durationMs:18000,
+      name:'private.xlsx',notes:'private',kind:'private',phase:'download',bytes:-1});
+    log.record('backup_stage','info',{phase:'verify',completed:10,total:16,bytes:10737418240});
+    log.record('manual_backup','error',{outcome:'failed',reason:'ATTACHMENT',phase:'files',error:Error('private')});
+  });
+  await log.flush();
+  const transfers=await log.rows('transfers'),requests=await log.rows('request'),jobs=await log.rows('backups');
+  assert.equal(requests.length,1);assert.equal(requests[0].level,'info');
+  assert.equal(transfers.length,1);assert.equal(transfers[0].format,'xlsx');
+  assert.equal(transfers[0].records,25000);assert.equal(transfers[0].bytes,undefined);
+  assert.equal(jobs[0].bytes,10737418240);assert.equal(jobs[0].phase,'verify');
+  assert.equal(jobs[1].reason,'ATTACHMENT');assert.equal(jobs[1].requestId,jobs[0].requestId);
+  assert.doesNotMatch(JSON.stringify({transfers,jobs,requests}),/private/);
+});
 test('fixed names and measurements only, even for debug, exceptions and nested values',async t=>{
   const log=await fixture(t,{level:'debug'});
   const secret='private-marker@example.test\nrecord';

@@ -1,38 +1,51 @@
 'use strict';
 const {Readable}=require('node:stream');
 const {crc32}=require('node:zlib');
+const {createHash}=require('node:crypto');
 const yazl=require('yazl'),yauzl=require('yauzl');
 const {seal,open,mac,encrypt,decrypt,fail}=require('./db');
-const {kinds,validate,preferences,reminders,warrantyDue}=require('./ledger');
+const {kinds,recordLimit,validate,preferences,reminders,warrantyDue}=require('./ledger');
 const storage=require('./storage');
 const {PART}=storage,MAX=16*1024*PART,ROW=64*PART;
 const tag=(uid,cid,n)=>'zip:'+uid+':'+cid+':'+n;
 const check=ok=>{if(!ok)fail('Invalid or incomplete Centlet ZIP. Your data is unchanged.');};
 
 async function put(q,uid,cid,n,data,temp=false){
-  if(n*PART+data.length>MAX)fail('This ZIP exceeds the 16 GiB limit.');
+  if(n*PART+data.length>MAX)throw Object.assign(Error('This ZIP exceeds the 16 GiB limit.'),{status:400,code:'ZIP_LIMIT'});
   await storage.writeBlock(uid,cid,n,encrypt(tag(uid,cid,n),data),temp);
 }
 async function get(uid,cid,n,temp=false){
   return decrypt(tag(uid,cid,n),await storage.readBlock(uid,cid,n,temp));
 }
 
-// Account backups contain portable file references, never receipt payloads.
-// The key for each object is re-wrapped under the destination account on restore.
+// v4 is self-contained. The portable keys and encrypted files live inside
+// the block-encrypted snapshot. Only a private download exposes both.
 const objects=require('./attachments');
-async function* links(q,uid){
-  await q(`DECLARE archive_links NO SCROLL CURSOR FOR SELECT id,locator,wrapped_key
+async function* links(q,uid,refs,zip,onFile){
+  await q(`DECLARE archive_links NO SCROLL CURSOR FOR SELECT id,locator,wrapped_key,mime
     FROM files WHERE user_id=$1 ORDER BY id`,[uid]);
   while(true){
     const batch=await q('FETCH 256 FROM archive_links');
     if(!batch.length)break;
+    for(const row of batch){
+      check(refs.get(row.id)===row.mime);
+      refs.delete(row.id);
+      zip.addReadStreamLazy('attachments/'+objects.relative(row.locator),{compress:false},cb=>{
+        if(zip.outputStream.destroyed)return;
+        objects.verified(uid,row).then(async bytes=>{
+          await onFile();
+          return Readable.from([bytes]);
+        }).then(stream=>cb(null,stream),cb);
+      });
+    }
     yield Buffer.from(batch.map(r=>JSON.stringify([r.id,r.locator,objects.unwrap(uid,r).toString('hex')])+'\n').join(''));
   }
   await q('CLOSE archive_links');
+  check(!refs.size);
+  zip.end({forceZip64Format:true});
 }
 
-// Stream a complete download directly from the host. Only the account ZIP
-// and the references to immutable objects are retained by the scheduler.
+// Legacy v3 copies can still bundle their linked host files when downloaded.
 async function* complete(uid,cid,size,query){
   const zip=new yazl.ZipFile();
   zip.on('error',err=>zip.outputStream.destroy(err));
@@ -53,13 +66,26 @@ async function* complete(uid,cid,size,query){
 }
 
 // One repeatable-read snapshot covers both records and attachments.
-async function write(q,uid,copy,p){
+async function write(q,uid,copy,p,publish=async()=>{}){
+  await storage.guard();
+  await q("SET LOCAL idle_in_transaction_session_timeout='2min'");
+  await q("SET LOCAL statement_timeout='120s'");
   q.onRollback(()=>storage.remove(uid,copy.id,false));
   const [{n:total}]=await q('SELECT count(*)::int AS n FROM files WHERE user_id=$1',[uid]);
+  const [{n:recordCount}]=await q('SELECT count(*)::int AS n FROM records WHERE user_id=$1',[uid]);
   if(total>500000)fail('Too many attachment references.');
-  await q('INSERT INTO copy_links SELECT user_id,$2,locator FROM files WHERE user_id=$1',[uid,copy.id]);
-  let count=0;
+  const refs=new Map(),budgets=new Set(),batch=Object.fromEntries(kinds.map(k=>[k,[]]));
+  const counts=Object.fromEntries(kinds.map(k=>[k,0]));
+  let count=0,files=0,n=0,used=0,phase,last=0;
+  async function progress(step,completed,goal){
+    const now=Date.now();
+    if(step===phase&&now-last<1000)return;
+    last=now;phase=step;
+    await publish({phase,completed,total:goal,records:count,files,bytes:n*PART+used});
+  }
+  await progress('records',0,recordCount);
   async function* records(){
+    let categories=0;
     await q('DECLARE archive_rows NO SCROLL CURSOR FOR SELECT kind,id,body FROM records WHERE user_id=$1 ORDER BY kind,position',[uid]);
     while(true){
       const rows=await q('FETCH 256 FROM archive_rows');
@@ -67,47 +93,71 @@ async function write(q,uid,copy,p){
       let lines='';
       for(const row of rows){
         const r=open(uid+':'+row.kind+':'+row.id,row.body);
-
+        check(row.id===r.id&&kinds.includes(row.kind)&&++counts[row.kind]<=recordLimit(row.kind));
+        if(row.kind==='categories')categories++;
+        batch[row.kind].push(r);
         const line=JSON.stringify([row.kind,r])+'\n';
         if(Buffer.byteLength(line)>ROW)fail('A record is too large to export.');
         lines+=line;
         count++;
         if(lines.length>PART){yield Buffer.from(lines);lines='';}
       }
+      validate(batch,refs,true,budgets);
+      for(const k of kinds)batch[k].length=0;
+      await progress('records',count,recordCount);
       if(lines)yield Buffer.from(lines);
     }
     await q('CLOSE archive_rows');
+    check(categories>0&&refs.size===total&&count===recordCount);
+    if(total)await progress('files',0,total);
   }
   const zip=new yazl.ZipFile();
   const output=zip.outputStream;
   zip.on('error',e=>output.destroy(e));
   const {zone,lead,email,browser}=p.messages;
-  zip.addBuffer(Buffer.from(JSON.stringify({version:3,createdAt:copy.created,settings:preferences(p.settings),
+  zip.addBuffer(Buffer.from(JSON.stringify({version:4,createdAt:copy.created,settings:preferences(p.settings),
     reminders:{zone,lead,email,browser},attachments:total})),'account.json');
   const rows=Readable.from(records(),{objectMode:false});
   rows.on('error',e=>output.destroy(e));
   zip.addReadStream(rows,'records.ndjson');
-  if(total){
-    const index=Readable.from(links(q,uid),{objectMode:false});
+  if(total)zip.addReadStreamLazy('attachments.ndjson',{},cb=>{
+    const index=Readable.from(links(q,uid,refs,zip,()=>progress('files',++files,total)),{objectMode:false});
     index.on('error',e=>output.destroy(e));
-    zip.addReadStream(index,'attachments.ndjson');
+    cb(null,index);
+  });
+  else zip.end({forceZip64Format:true});
+  const written=createHash('sha256'),readBack=createHash('sha256');
+  let touched=Date.now();
+  async function heartbeat(){
+    if(Date.now()-touched>10000){await q('SELECT 1');touched=Date.now();}
   }
-  zip.end({forceZip64Format:true});
-  let n=0,used=0;
   const part=Buffer.allocUnsafe(PART);
   try{
     for await(const data of output){
+      written.update(data);
       for(let i=0;i<data.length;){
         const copied=data.copy(part,used,i);
         used+=copied;i+=copied;
-        if(used===PART){await put(q,uid,copy.id,n++,part);used=0;}
+        if(used===PART){await put(q,uid,copy.id,n++,part);used=0;await heartbeat();}
       }
     }
     if(used)await put(q,uid,copy.id,n,part.subarray(0,used));
   }finally{rows.destroy();output.destroy();}
+  check(files===total);
+  const bytes=n*PART+used;
+  await progress('verify',0,bytes);
   await storage.sync(uid,copy.id);
-  await q(`UPDATE account_copies SET bytes=$3,entries=$4,receipts=$5,status='ready',created=now()
-    WHERE user_id=$1 AND id=$2`,[uid,copy.id,n*PART+used,count,total]);
+  for(let i=0;i<n+(used?1:0);i++){
+    readBack.update(await get(uid,copy.id,i));
+    await heartbeat();
+    await progress('verify',Math.min((i+1)*PART,bytes),bytes);
+  }
+  if(!written.digest().equals(readBack.digest()))throw Object.assign(Error('Failed archive verification'),{code:'VERIFY_FAILED'});
+  await storage.guard();
+  await storage.checkArchive(uid,copy.id,bytes);
+  await q(`UPDATE account_copies SET bytes=$3,entries=$4,receipts=$5,status='ready',verified=true,created=clock_timestamp()
+    WHERE user_id=$1 AND id=$2`,[uid,copy.id,bytes,count,total]);
+  return {records:count,files:total,bytes};
 }
 
 // yauzl asks for small ranges, including the directory at the end. Cache
@@ -172,7 +222,7 @@ async function readRecords(zip,entry,q,uid,refs){
     const insert=[];
     for(const k of kinds){
       for(const r of batch[k]){
-        check(positions[k]<500000);
+        check(positions[k]<recordLimit(k));
         insert.push({kind:k,id:r.id,position:positions[k]++,audit_state:require('./audit').snapshot(uid,k,r),body:seal(uid+':'+k+':'+r.id,r),
           fingerprint:mac(uid+':'+JSON.stringify(r)),warranty_due:warrantyDue(uid,r)});
       }
@@ -190,6 +240,7 @@ async function readRecords(zip,entry,q,uid,refs){
   }
   await flush();
   check(positions.categories>0);
+  return Object.values(positions).reduce((count,n)=>count+n,0);
 }
 
 async function restore(q,uid,copy,p){
@@ -209,27 +260,28 @@ async function restore(q,uid,copy,p){
     });
   }
   try{
-    if(zip.entryCount<2||zip.entryCount>3)fail('Select the account ZIP. For a complete download, extract it first and select database.zip.');
+    check(zip.entryCount>=2&&zip.entryCount<=500003);
     const meta=await next();
     if(meta.fileName!=='account.json')fail('Extract the backup first, copy the attachments folder and select database.zip.');
     const info=JSON.parse((await buffer(zip,meta,65536)).toString());
-    check(info.version===3&&Number.isInteger(info.attachments)&&info.attachments>=0&&info.attachments<=500000);
+    check([3,4].includes(info.version)&&Number.isInteger(info.attachments)&&info.attachments>=0&&info.attachments<=500000);
+    check(zip.entryCount===2+(info.attachments?1:0)+(info.version===4?info.attachments:0));
     const settings=preferences(info.settings),messages=reminders(info.reminders);
     const data=await next();
     check(data.fileName==='records.ndjson');
     await q("SET LOCAL statement_timeout='120s'");
+    await q("SET LOCAL idle_in_transaction_session_timeout='2min'");
     await q('DELETE FROM records WHERE user_id=$1',[uid]);
     await q('DELETE FROM files WHERE user_id=$1',[uid]);
-    await readRecords(zip,data,q,uid,refs);
+    const records=await readRecords(zip,data,q,uid,refs);
     check(refs.size===info.attachments);
     if(refs.size){
       const index=await next();
       check(index?.fileName==='attachments.ndjson');
+      const pending=[];
       let group=[];
       async function insert(){
         if(!group.length)return;
-        // Restore only the reference and its wrapped object key. Check the
-        // encrypted object on access, so a folder can be copied in later.
         await q(`INSERT INTO files(user_id,id,mime,locator,wrapped_key)
           SELECT $1,* FROM unnest($2::uuid[],$3::text[],$4::text[],$5::bytea[])`,
           [uid,group.map(f=>f.id),group.map(f=>f.mime),group.map(f=>f.locator),group.map(f=>f.wrapped_key)]);
@@ -239,16 +291,26 @@ async function restore(q,uid,copy,p){
         check(Array.isArray(row)&&row.length===3);
         const [id,locator,key]=row;
         check(refs.has(id)&&objects.valid(locator)&&typeof key==='string'&&/^[a-f0-9]{64}$/.test(key));
-        group.push({id,mime:refs.get(id),locator,wrapped_key:objects.wrap(uid,id,locator,Buffer.from(key,'hex'))});
+        if(info.version===4)pending.push({id,mime:refs.get(id),locator,key:Buffer.from(key,'hex')});
+        else group.push({id,mime:refs.get(id),locator,wrapped_key:objects.wrap(uid,id,locator,Buffer.from(key,'hex'))});
         refs.delete(id);
+        if(group.length===256)await insert();
+      }
+      for(const {id,mime,locator,key} of pending){
+        const entry=await next();
+        check(entry?.fileName==='attachments/'+objects.relative(locator)&&entry.compressionMethod===0);
+        const sealed=await buffer(zip,entry,10*PART+28);
+        group.push({mime,...await objects.recover(q,uid,id,locator,key,sealed,mime)});
         if(group.length===256)await insert();
       }
       await insert();
     }
     check(!refs.size&&!(await next()));
+    await storage.guard();
     // Keep delivery consent and the connected bot on the destination account.
     await q(`UPDATE preferences SET settings=$2,messages=$3,rev=rev+1 WHERE user_id=$1`,
       [uid,settings,{...p.messages,zone:messages.zone,lead:messages.lead}]);
+    return {records,files:info.attachments};
   }finally{zip.close();}
 }
 module.exports={write,restore,put,get,complete,PART,MAX};

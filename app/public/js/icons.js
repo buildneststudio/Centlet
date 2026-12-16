@@ -58,6 +58,8 @@
     send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
     bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
     download: '<path d="M12 3v12m-4-4 4 4 4-4M4 18v3h16v-3"/>',
+    exchange: '<path d="M3 7h17l-4-4m5 14H4l4 4M20 7l-4 4M4 17l4-4"/>',
+    upload: '<path d="M12 15V3m-4 4 4-4 4 4M4 18v3h16v-3"/>',
     restore: '<path d="M3 4v6h6M3.4 10a9 9 0 1 1 1.2 7M12 7v5l3 2"/>',
     delete: '<path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>',
     expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
@@ -90,6 +92,17 @@
     tag: '<path d="M3 5a2 2 0 0 1 2-2h7l9 9a2 2 0 0 1 0 3l-6 6a2 2 0 0 1-3 0l-9-9Z"/><circle cx="8" cy="8" r="1.5"/>',
   };
   window.CentletCloud.icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${Object.hasOwn(icons,name)?icons[name]:icons.more}</svg>`;
+  // All standalone header actions use the same hit area, icon and accessible name.
+  window.CentletCloud.glassButton = (glyph,label,{className='',...attributes}={}) => {
+    const button=document.createElement('button');
+    button.type='button';
+    button.className=('icon-button glass-action '+className).trim();
+    button.title=label;
+    button.setAttribute('aria-label',label);
+    for(const [key,value] of Object.entries(attributes))button.setAttribute(key,value);
+    button.innerHTML=window.CentletCloud.icon(glyph);
+    return button.outerHTML;
+  };
 })();
 
 /*! Tabler Icons (file-type-pdf) | https://tabler.io/icons/icon/file-type-pdf

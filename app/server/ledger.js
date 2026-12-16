@@ -8,6 +8,7 @@ const {configurePin}=require('./auth');
 const {codes:currencies,conversion}=require('../public/js/currencies');
 const warranty=require('../public/js/warranty-data');
 const kinds=['categories','transactions','subscriptions','debts','budgets'];
+const recordLimit=kind=>kind==='transactions'?1000000:500000;
 const validId=v=>typeof v==='string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(v) && !['__proto__','constructor','prototype'].includes(v);
 const uuid=v=>typeof v==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v);
 const date=v=>typeof v==='string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
@@ -28,7 +29,7 @@ function preferences(s){
 const types=['image/jpeg','image/png','image/webp','image/heic','image/heif','application/pdf'];
 function validate(s,files=new Map(),batch=false,budgetKeys=new Set()){
   if(s.budgets===undefined)s.budgets=[]; // Accounts and backups predating budgets.
-  check(kinds.every(k=>Array.isArray(s[k])&&s[k].length<=500000)&&(batch||s.categories.length>0));
+  check(kinds.every(k=>Array.isArray(s[k])&&s[k].length<=recordLimit(k))&&(batch||s.categories.length>0));
   function attachments(record){
     if(record.note!=null)check(text(record.note,10000,true));
     const refs=record.attachments??[];
@@ -184,7 +185,7 @@ async function saveTransaction(q,id,b){
     let position=row?.position;
     if(create){
       const [stats]=await q("SELECT count(*) AS count,coalesce(max(position),-1)+1 AS pos FROM records WHERE user_id=$1 AND kind='transactions'",[id]);
-      check(stats.count<500000);
+      check(stats.count<recordLimit('transactions'));
       position=stats.pos;
     }
     await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due)
@@ -303,6 +304,7 @@ function telegramCredentials(id,details){
 async function account(q,ctx,u,s,action,b){
   const id=u.id;
   const [p]=await q('SELECT * FROM preferences WHERE user_id=$1',[id]);
+  if(['save','setup','import-commit','currency'].includes(action))await require('./storage').guard();
   if(action==='state'){
     const readReminders=[];
     const ledger=u.ready?await readRecords(q,id,p.settings,kinds,readReminders):null;
@@ -333,6 +335,13 @@ async function account(q,ctx,u,s,action,b){
     return {};
   }
   if(!u.ready)fail('Finish setting up your account.');
+  if(action==='import-template'){
+    check(typeof b.kind==='string'&&Object.hasOwn(require('../public/js/transfer-data').fields,b.kind));
+    const template=await require('./workbook').template(b.kind,p.settings.currency);
+    return {xlsx:template.toString('base64')};
+  }
+  if(action==='import-preview'||action==='import-commit')return require('./imports').action(q,id,p,b,action==='import-commit');
+  if(action==='export-data')return require('./exports').authorize(id,p,b);
   if(action==='reminder-read'){
     const {kind,id:key,date:day,read}=b;
     check(['subscriptions','debts','transactions','debt-warranty'].includes(kind)&&validId(key)&&date(day)&&typeof read==='boolean');
@@ -373,4 +382,4 @@ async function account(q,ctx,u,s,action,b){
   }
   fail('Unknown action',404);
 }
-module.exports={account,readRecords,kinds,validate,preferences,reminders,warrantyDue,expiringWarranties,pendingWarranties};
+module.exports={account,save,readRecords,kinds,recordLimit,validate,preferences,reminders,warrantyDue,expiringWarranties,pendingWarranties};

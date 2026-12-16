@@ -38,7 +38,7 @@
 ![Centlet on desktop in light mode with monthly spending and upcoming bills, alongside the mobile budget dashboard in dark mode](docs/screenshots/dashboard.png)
 
 <details>
-<summary><strong>More screenshots</strong> · Transactions, warranties, payments and reports</summary>
+<summary><strong>More screenshots</strong> · Transactions, reports, backups and data transfers</summary>
 
 [View the dark dashboard on desktop and mobile](docs/screenshots/dark-mode.png) or select a screenshot below to enlarge it.
 
@@ -53,6 +53,10 @@
 | [![Subscription prices and renewal dates](docs/screenshots/subscriptions.jpg)](docs/screenshots/subscriptions.jpg) | [![Debt balances and installment progress](docs/screenshots/debts.jpg)](docs/screenshots/debts.jpg) |
 | **Cash flow** | **PDF preview** |
 | [![Cash flow from income to spending and remaining money](docs/screenshots/flow.jpg)](docs/screenshots/flow.jpg) | [![Monthly PDF overview with optional transaction details](docs/screenshots/report-pdf.jpg)](docs/screenshots/report-pdf.jpg) |
+| **Verified backups** | **Excel export** |
+| [![Backup manager showing a verified copy with attachments](docs/screenshots/verified.jpg)](docs/screenshots/verified.jpg) | [![Excel export with original attachments included](docs/screenshots/export.jpg)](docs/screenshots/export.jpg) |
+| **Import preview** | **Account logs** |
+| [![Transaction rows ready to import](docs/screenshots/import.jpg)](docs/screenshots/import.jpg) | [![Account log files grouped by activity](docs/screenshots/logs.jpg)](docs/screenshots/logs.jpg) |
 
 </details>
 
@@ -74,13 +78,15 @@
 
 [<img src="docs/icons/accounts.svg" width="26" align="absmiddle" alt="Account settings">](docs/self-hosting.md#accounts-and-app-lock "Account settings") &nbsp;**Private accounts** · Each user has separate records and optional two-factor sign-in. Hosts can [close sign-ups](docs/self-hosting.md#control-sign-ups).
 
-[<img src="docs/icons/backups.svg" width="26" align="absmiddle" alt="Backup and restore guide">](docs/self-hosting.md#backups-and-updates "Backup and restore guide") &nbsp;**Backups** · Schedule backups and include receipts in ZIP downloads.
+[<img src="docs/icons/backups.svg" width="26" align="absmiddle" alt="Backup and restore guide">](docs/self-hosting.md#backups-and-updates "Backup and restore guide") &nbsp;**Backups** · Back up records and receipts together in the background. Check progress even after signing out and back in.
+
+[<img src="docs/icons/transfers.svg" width="26" align="absmiddle" alt="Import and export guide">](docs/using-centlet.md#import-and-export "Import and export guide") &nbsp;**Import and export** · Preview Excel or CSV imports. Export one year or your entire history, with optional images and PDFs.
 
 <details>
 <summary><strong>More features and settings</strong></summary>
 
 - **Dashboard** · Compare spending with last month. On mobile, check income and remaining money directly below the chart.
-- **Receipts** · Attach images or PDFs, watch the upload progress on the Save button and zoom in to read the details.
+- **Receipts** · Track uploads on the Save button. Open receipts and reports in the same viewer to zoom, share or download.
 - **Search and edits** · Filter by direction, source or category. Keep your place after editing and [undo eligible changes](docs/using-centlet.md#record-entries-and-debts) within 10 seconds.
 - **Installment purchases** · Link a warranty to the item once. Only payments count as spending, and coverage stays on file after the last payment.
 - **Personalization** · Choose category icons, a time zone and [one of 165 currencies](docs/self-hosting.md#account-currency). When switching currencies, keep your amounts or apply your own exchange rate.
@@ -89,8 +95,10 @@
 - **Reports** · Start with this month or select [another period](docs/using-centlet.md#explore-reports). Scroll through the PDF, then download or share it. Notes and attachments stay out of the export.
 - **Mobile** · [Install Centlet on iOS or Android](docs/using-centlet.md#add-centlet-to-your-phone). Choose light, dark or system mode.
 - **Account security** · Set up an authenticator, save recovery codes, end other sessions or [lock this device with a PIN](docs/self-hosting.md#accounts-and-app-lock).
-- **Backup and restore** · Save copies hourly, daily or weekly. [Restore your account](docs/self-hosting.md#backups-and-updates) from a saved copy or an uploaded ZIP.
-- **Self-hosting** · Use the included PostgreSQL or [connect your own server](docs/self-hosting.md#external-postgresql). Keep receipts in a [host folder](docs/self-hosting.md#storage-folder), configure [email and Telegram](docs/self-hosting.md#mail-and-reminders) and [download your logs](docs/diagnostics.md).
+- **Backup and restore** · Schedule hourly, daily or weekly copies. Centlet checks each file and verifies the ZIP before marking it ready. [Restore your account](docs/self-hosting.md#backups-and-updates) from a saved copy or a downloaded ZIP.
+- **Spreadsheet templates** · Start with an example row for transactions, subscriptions, debts, payments or warranties. Review additions and skipped rows before importing.
+- **Diagnostics** · [Search account logs](docs/diagnostics.md) by request reference, filter warnings and errors, and download selected files.
+- **Self-hosting** · Use the included PostgreSQL or [connect your own server](docs/self-hosting.md#external-postgresql). Centlet checks that the [storage folder](docs/self-hosting.md#storage-folder) matches the database before starting.
 
 </details>
 

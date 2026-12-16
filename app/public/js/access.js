@@ -382,6 +382,8 @@
     await modules(['history','reports','budgets','insights','monthly','ledger-views','viewer','report-reader','report-pdf','diagnostics','receipts','reminders','warranty-data','warranties']);
     await script('/js/settings.js');
     await script('/js/copies.js');
+    await script('/js/transfer-data.js');
+    await script('/js/transfers.js');
     await script('/js/app.js');
   }
   function loadError(){

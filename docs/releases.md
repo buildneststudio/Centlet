@@ -1,6 +1,6 @@
 # Publishing a release
 
-[v0.2.3 · External PostgreSQL](releases/v0.2.3.md) · [v0.2.2 · Transactions, warranties and reports](releases/v0.2.2.md) · [All releases](https://github.com/buildneststudio/Centlet/releases)
+[v0.2.4 · Verified backups and Excel transfers](releases/v0.2.4.md) · [v0.2.3 · External PostgreSQL](releases/v0.2.3.md) · [v0.2.2 · Transactions, warranties and reports](releases/v0.2.2.md) · [All releases](https://github.com/buildneststudio/Centlet/releases)
 
 The root `compose.yaml` uses the published Docker image. Release installers use a fixed version. For local development, add `-f compose.yaml -f app/compose.build.yaml` to the Compose command. All three paths share the same storage layout.
 

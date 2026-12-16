@@ -108,8 +108,11 @@
       const {ledger,today}=data(month);
       const period=start.endsWith('-01')&&end===store.addDays(store.addMonths(start,1),-1)?title(start):
         label(start,{day:'numeric',month:'short',year:'numeric'})+' – '+label(end,{day:'numeric',month:'short',year:'numeric'});
-      window.CentletReportReader({icon,initial:page,period,scope,load:details=>
-        window.CentletPDF({ledger,start,end,today,details,number,band,scope})});
+      window.CentletViewer({
+        report:{initial:page,title:scope?'Filtered report':'Full financial report',
+          subtitle:scope?scope.name+' · '+period:period},
+        load:({details})=>window.CentletPDF({ledger,start,end,today,details,number,band,scope})
+      });
     }
     return {insight,compare,categoryDetail,preview};
   };

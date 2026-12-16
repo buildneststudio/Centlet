@@ -27,6 +27,7 @@ function launch(file,done){
     if(file==='worker')logs.instance()?.worker(data);
     if(file==='init'&&data==='updated')releaseChanged=true;
     if(file==='init'&&data?.migrationCode)migrationCode=data.migrationCode;
+    if(file==='init'&&data?.storageId)process.env.CENTLET_ACTIVE_STORAGE_ID=data.storageId;
   });
   child.on('error',()=>stop(1));
   child.on('close',code=>{
@@ -59,6 +60,7 @@ async function runtime(success){
     throw Error('Unsafe private directory permissions.');
   }
   if(!success){
+    if(migrationCode==='STORAGE_MISMATCH')return stop(1);
     await logs.start('init');
     logs.record('migration','fatal',{code:migrationCode,outcome:'failed',durationMs:Date.now()-began});
     stop(1);return;

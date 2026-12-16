@@ -37,6 +37,44 @@ async function selected(uid,ids,fn){
     finally{for(const entry of entries)entry.release();}
   });
 }
+// Search only the account's projected events, including compressed files.
+// Retain one page, even if every row in a large log matches.
+async function preview(entry,{offset,newest=false,query='',issues=false}){
+  if(typeof query!=='string'||query.length>80||typeof issues!=='boolean'||typeof newest!=='boolean')fail('Invalid filter.');
+  const needle=query.trim().toLowerCase();
+  const lines=[];
+  let count=entry.info.count;
+  if(!needle&&!issues){
+    const take=Math.min(50,count-offset);
+    if(take>0)for await(const line of entry.rows(newest?count-offset-take:offset,take))lines.push(JSON.parse(line));
+  }else{
+    const matches=row=>(!issues||['warn','error','fatal'].includes(row.level)||['failed','denied','retry','limited'].includes(row.outcome))&&
+      (!needle||Object.values(row).some(value=>{
+        const s=String(value).toLowerCase();
+        return s.includes(needle)||s.replace(/[_-]/g,' ').includes(needle);
+      }));
+    count=0;
+    for await(const line of entry.rows()){
+      const row=JSON.parse(line);
+      if(!matches(row))continue;
+      if(newest&&!offset){
+        if(lines.length===50)lines.shift();
+        lines.push(row);
+      }else if(!newest&&count>=offset&&lines.length<50)lines.push(row);
+      count++;
+    }
+    if(newest&&offset&&offset<count){
+      let n=0;
+      for await(const line of entry.rows()){
+        const row=JSON.parse(line);
+        if(!matches(row))continue;
+        if(n>=count-offset-50)lines.push(row);
+        if(++n===count-offset)break;
+      }
+    }
+  }
+  return {lines:newest?lines.reverse():lines,count};
+}
 async function action({uid},action,b){
   const logger=logs.instance();
   if(action==='log-debug'){
@@ -53,11 +91,7 @@ async function action({uid},action,b){
   });
   if(action==='log-preview'){
     if(!Number.isSafeInteger(b.offset)||b.offset<0)fail('Invalid page.');
-    return selected(uid,[b.id],async([entry])=>{
-      const lines=[];
-      for await(const line of entry.rows(b.offset,50))lines.push(JSON.parse(line.toString()));
-      return {lines,count:entry.info.count};
-    });
+    return selected(uid,[b.id],([entry])=>preview(entry,b));
   }
   if(action==='log-download')return selected(uid,b.ids,async()=>({}));
   fail();

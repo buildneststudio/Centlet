@@ -78,6 +78,8 @@ jobs:
           "${qa[@]}" up --build -d --wait --wait-timeout 120
           "${qa[@]}" exec -T --user node web node < tests/integration/accounts.cjs
           "${qa[@]}" exec -T --user node web node < tests/integration/diagnostics.cjs
+          "${qa[@]}" exec -T --user node web node < tests/integration/transfers.cjs
+          "${qa[@]}" exec -T --user node -e QA_BACKUP_VOLUME=smoke web node < tests/load/backup-volume.cjs
           "${qa[@]}" restart web
           "${qa[@]}" up -d --wait --wait-timeout 120
 

@@ -368,6 +368,7 @@
       const tabs=options.map(([id,label])=>`<button type="button" data-report-tab="${id}">${label}</button>`).join('');
       const date=(id,name,value)=>`<div><label for="ins-${id}">${name}</label><input type="date" id="ins-${id}" value="${value}" required></div>`;
       openDialog('Reports',`<div class="insights">
+        ${window.CentletCloud.glassButton('pdf','View PDF',{className:'pdf-button report-pdf'})}
         <div class="ins-period">${icon('calendar')}<button type="button" class="choice-field select-trigger"
           id="ins-period-trigger" aria-haspopup="dialog" aria-expanded="false"><span></span>${icon('down')}</button></div>
         <div class="ins-dates" hidden>${date('start','From',start)}${date('end','To',end)}</div>
@@ -397,12 +398,7 @@
           };
           pickers.navigate(picker,buttons);
         };
-        const pdf=document.createElement('button');
-        pdf.type='button';
-        pdf.className='icon-button pdf-button report-pdf';
-        pdf.title='View PDF for this period';
-        pdf.setAttribute('aria-label','View PDF');
-        pdf.innerHTML=icon('pdf');
+        const pdf=find('.report-pdf');
         pdf.onclick=()=>{
           let scope=null;
           if(tab==='spend'&&category){

@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const {constants}=require('node:fs');
 const {randomBytes,createHash}=require('node:crypto');
 const {encrypt,decrypt,fail}=require('./db');
-const {lookup,directory,accountDir,prepare}=require('./storage');
+const {lookup,directory,accountDir}=require('./storage');
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const tag=(uid,id,ref)=>'object-key:'+uid+':'+id+':'+ref;
 const wrap=(uid,id,ref,key)=>encrypt(tag(uid,id,ref),key);
@@ -38,6 +38,25 @@ async function load(uid,row){
   const body=await read(uid,row.locator);
   try{return decrypt('receipt:'+row.id,body,unwrap(uid,row));}catch{fail('File not available.',404);}
 }
+function unlock(id,locator,key,sealed,mime){
+  if(digest(sealed)!==locator.slice(-64))throw Error('Invalid encrypted attachment');
+  const raw=decrypt('receipt:'+id,sealed,key);
+  if(!require('./receipt-format')(raw,mime))fail('A file is damaged or its format does not match the record.');
+  return raw;
+}
+async function verified(uid,row){
+  const sealed=await read(uid,row.locator);
+  unlock(row.id,row.locator,unwrap(uid,row),sealed,row.mime);
+  return sealed;
+}
+async function recover(q,uid,id,locator,key,sealed,mime){
+  const raw=unlock(id,locator,key,sealed,mime);
+  // Reuse a healthy immutable object. For a different account, missing file
+  // or damaged object, create a fresh one and let SQL rollback clean it up.
+  try{await read(uid,locator);}
+  catch(e){if(e.status!==404)throw e;return store(uid,id,raw,q);}
+  return {id,locator,wrapped_key:wrap(uid,id,locator,key)};
+}
 async function store(uid,id,data,q){
   const key=randomBytes(32),sealed=encrypt('receipt:'+id,data,key);
   const locator=new Date().toISOString().slice(0,7).replace('-','/')+'/'+digest(sealed),path=await filename(uid,locator,true);
@@ -52,7 +71,6 @@ async function store(uid,id,data,q){
   return {id,locator,wrapped_key:wrap(uid,id,locator,key)};
 }
 async function migrate(db){
-  await prepare();
   const old=await db.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='files' AND column_name='body'");
   if(!old.rowCount)return;
   // Older installations kept the encrypted payload in bytea. Verify each
@@ -72,11 +90,12 @@ async function migrate(db){
   await db.query('CLOSE migrate_files');
   await db.query('ALTER TABLE files DROP COLUMN body');
 }
-// Keep objects for all saved backups. A grace period also protects a ZIP
+// Keep objects for legacy linked backups. A grace period also protects a ZIP
 // that is still being built while a receipt is removed.
 async function collect(q,uid){
   const candidates=await q(`SELECT locator FROM unused_files WHERE user_id=$1 AND removal<now() LIMIT 100`,[uid]);
   if(!candidates.length)return;
+  await require('./storage').guard('uploads');
   const [locked]=await q('SELECT id FROM users WHERE id=$1 FOR UPDATE SKIP LOCKED',[uid]);
   if(!locked)return;
   for(const {locator} of candidates){
@@ -91,4 +110,4 @@ async function collect(q,uid){
     }
   }
 }
-module.exports={collect,store,load,read,valid,wrap,unwrap,relative,migrate,filename};
+module.exports={collect,store,load,read,valid,wrap,unwrap,relative,migrate,filename,verified,recover};

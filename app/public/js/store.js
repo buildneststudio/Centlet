@@ -50,6 +50,8 @@
     const partial = ((paid - (debt.schedule?.paid ?? paid)) % step + step) % step;
     return Math.max(0, Math.min(step-partial, debt.original-paid));
   }
+  // CSV payment imports must advance dates exactly as the editor does.
+  if(typeof module!=='undefined'&&module.exports){module.exports={updateSchedule};return;}
   // Icon and tint travel together. Only these local designs can supply markup or colors.
   const categoryIcons = [
     ['cart','Groceries','#1164ff'], ['coffee','Coffee','#15cdb7'], ['bag','Shopping','#ff9d46'],

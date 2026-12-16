@@ -4,7 +4,7 @@
 
 1. Note the time, time zone, what you tried and what you expected. Wait a moment after reproducing the problem for buffered events to reach disk.
 2. Sign in, unlock the app and open **Settings → Logs → Browse logs**. Refresh to get the latest file list. Only categories with events attributed to this account appear.
-3. Search by file name or set the inclusive UTC date range. Expand a category and open a file to read 50 events at a time. Matching request IDs connect related events. **Files** returns to your selection.
+3. Search by file name or set the inclusive UTC date range. Open a file to see the newest events first, 50 at a time. Use **Find** to search the full selected file for an event, code or request reference. **Warnings & errors** narrows the results. Expand an event for the full request ID and technical fields. **Files** returns to your selection.
 4. Tick individual files, a whole folder or **Select all** for the current results. A dash means partial selection. Changing a filter clears the selection. Times and sizes reflect your account's events. Sizes describe readable content before compression. Active files can grow before download.
 5. Choose **Download selected**. Extract the `centlet-logs-YYYY-MM-DD_HHMMSS.tar.gz` file locally and inspect the contents. A file previously compressed on the server appears as a regular `.log` inside the compressed archive.
 6. Send only the files needed for the issue, through a private support channel you trust. Even technical timestamps and operation names can reveal patterns of use. The archive is unencrypted. Keep it private and delete it when no longer needed. Never send your storage directory, database dump, private keys, environment file or receipts.
@@ -21,12 +21,13 @@ Centlet creates directories at startup, then creates daily JSON Lines files as e
 | --- | --- | --- |
 | `application/` | `application` | Version, startup, shutdown, fixed-label request summaries, ledger saves, renewals, installment processing |
 | `request/` | `request` | API action, status, outcome, elapsed milliseconds and request ID |
-| `system/` | `system` | Startup checks, package version changes, policy, slow requests over two seconds |
+| `system/` | `system` | Startup checks, package version changes, policy, slow requests over two seconds outside bulk transfers and restores |
 | `error/` | `system_error` | Errors, fatal failures, storage failures and dropped batches |
 | `security/` | `security` | Access denials, throttling, PIN and password actions, factor management, diagnostic exports and DEBUG changes |
 | `authentication/` | `authentication` | Login, logout, verification, session creation, expiry and revocation |
 | `database/` | `database` | PostgreSQL migration results, connection, statement or commit errors |
-| `backups/` | `backup` | Manual and automatic jobs, retries, restore, pruning, downloads |
+| `backups/` | `backup` | Manual and automatic jobs, stages, record and file counts, ZIP size, elapsed time, failures, restore, pruning, downloads |
+| `transfers/` | `transfers` | Template requests, previews, imports and exports, format, row counts, skips and files |
 | `notifications/email/` | `email` | Verification and reminder delivery results |
 | `notifications/telegram/` | `telegram` | Connection changes and reminder delivery |
 | `scheduler/` | `scheduler` | Maintenance, job scheduling and paused delivery |
@@ -36,6 +37,12 @@ Centlet creates directories at startup, then creates daily JSON Lines files as e
 A daily stream starts with a name such as `request_2026-12-13.log`. Size rotation adds `_1`, `_2` and so on. Gzip adds `.gz`. A private `.log.idx` sidecar holds pseudonymous account tags, offsets, lengths and timestamps. Keep indexes with their files. A missing index is rebuilt at startup. Previous `centlet-YYYY-MM-DD-web.jsonl` and worker files remain host-only and follow the age and space limits. They have no account association. Unrelated files are outside the policy.
 
 The operator can correlate events across host files using a request ID. `scope` is derived using an installation key and an internal account ID. It is removed on read for previews and downloads. One identifier can link activity across days. Treat host logs and indexes as private. The app never provides a global log viewer, including for a DEBUG administrator.
+
+## Investigate a backup
+
+Find the reference from **Manage backups** in the Backups file for the relevant UTC date. Match the full request ID across related events. The last stage indicates whether Centlet was reading records, checking files or verifying the ZIP. Check available disk space for `SPACE`, mount permissions for `PERMISSION` and the original uploads folder for `ATTACHMENT`. For `STORAGE_MISMATCH`, follow the [storage guide](self-hosting.md#storage-folder). Keep the original storage folder and keys intact.
+
+If a restore loses its connection, check for a successful `restore_result` and reload your account before retrying. A cancelled HTTP request can coexist with a committed restore. A log helps identify the outcome. Recovery still requires a valid backup.
 
 ## Configuration and temporary DEBUG
 

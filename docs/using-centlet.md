@@ -22,7 +22,7 @@ In **Transactions**, use the two icons next to Search to switch views. The list 
 
 Scroll anywhere on the page, including the side margins, to move through Transactions, Subscriptions and Debts. The filters stay in reach on taller screens. On Home, choose **View all** under Recent activity or Upcoming for a continuous list. Open a subscription or debt to see its history by year. Tap a payment to edit the amount, date, notes or files. Debt payments stay linked to the original debt. Press and hold a row on your phone or use **Shift + F10** on a keyboard for quick actions.
 
-Open an image or PDF in the editor to inspect it. Pinch or use the zoom buttons, drag to move, and choose **Fit to screen** to reset. Closing the preview returns you to your draft.
+Open an attachment to read it in the same viewer as your reports. Scroll through a PDF, pinch or double-tap to zoom, and drag to move around. On a computer, double-click or use **+** and **−** to zoom, **R** to rotate an attachment and **0** to reset the view. Tap the filename to switch between attachments. Open **Share** to download the original or share it on supported devices. Closing the viewer returns you to your draft.
 
 After an edit, Centlet keeps your search, filters and scroll position. If a save loses its connection, keep the form open and retry after reconnecting. If Centlet reports a conflict, reload the saved copy and check the record before making another change.
 
@@ -65,6 +65,30 @@ If you were browsing another month, choose **Home month** to report on it. Rolli
 - Under **Spending**, choose a category to see how its total changed over time.
 - Under **Subscriptions**, the solid line shows recorded payments. Select a point for details. Automatic entries marked **Review** stay out of the price history until you confirm them. Dots show projected renewals at the current plan price. The percentage compares the first and last recorded prices in the selected period.
 - If a plan rises from 20 to 22, edit its amount or turn on **Use this amount for future renewals** when recording the new payment. Leave the switch off for a one-time exception. Earlier payments keep their recorded amounts.
+
+## Import and export
+
+Open **Settings → Import & export → Export data**. Choose all years or a single year. The default Excel workbook has a sheet for each section with frozen headings, filters, formatted amounts and dates. Choose CSV for a ZIP of individual text files. The server streams the download to your browser.
+
+A year includes dated transactions, payments, budget rules and warranty purchases, plus debts and subscriptions started, due or paid in that year. All categories are included for reference. A subscription payment appears in transactions. Debt payments and money lent are recorded separately to avoid duplicates.
+
+Turn on **Include attachments** to package the spreadsheet with ordinary images and PDFs in a ZIP. The **Attachments** sheet or `attachments.csv` lists each original file name, owning record and path. Folders use the transaction date, payment date, debt start or plan renewal, with `Undated` for missing dates. A missing file interrupts the export. Restore the file or export without attachments. **Anyone with the downloaded workbook or ZIP can read it.** Keep it private.
+
+### Add records from Excel or CSV
+
+1. Choose **Import data**, select a record type and download its template. Replace or delete the example in row 2. An unchanged example is skipped. Keep the headings and the Excel tab name. The Instructions sheet explains the fields. Save as `.xlsx` with values only, or use a comma-separated UTF-8 CSV. Older CSV headings still work. Limit each batch to 10,000 rows and 5 MiB of data. Use dates like `2026-12-15` and amounts like `1250.50` in your account currency. Use existing category names or IDs. Leave optional fields blank.
+2. New IDs can be blank. For linked records, supply your own unique IDs or use the IDs in an export. IDs can contain letters, digits, underscores, colons and hyphens. A repeated file skips previously imported IDs. Give separate purchases distinct IDs if their details are identical across batches.
+3. Choose **Preview**. Review new and skipped counts, sample rows, automatic plans and reminders. Confirm to add the records. Invalid rows stop the whole batch. Fix the indicated row, preview again and confirm. An account change between preview and import requires another preview.
+
+| Template | What to enter |
+| --- | --- |
+| Transactions | Date, `income` or `expense`, positive amount. Title, category and notes are optional. Import referenced subscriptions first. |
+| Subscriptions | Name, amount, frequency and a next due date for recurring plans. The frequency defaults to monthly. Set `automatic` to `true` only to record due payments automatically. |
+| Debts | Name, direction (`owe` or `owed`), original amount and start date. For fixed installments include an installment amount, frequency and next due date. |
+| Debt payments | Debt ID, date and amount. Use `historical=true` for past payments already reflected in the next due date. Import new and historical payments separately. |
+| Warranties | Purchase type (`transaction` or `debt`), purchase ID, item and expiry. Only ordinary purchases and debts you owe can have warranties. Optional reminder days are 0, 7 or 30. A claim needs a filed date and a status of Filed, In progress, Repaired, Replaced, Refunded or Declined. Existing warranties are skipped. |
+
+Use [Backup & restore](self-hosting.md#backups-and-updates) to replace a complete account, including attachments. Spreadsheet import adds records and links payments and warranties. Categories, budgets and the attachment index in an export are reference sheets.
 
 ## Use monthly budgets
 

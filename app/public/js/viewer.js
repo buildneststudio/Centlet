@@ -1,193 +1,262 @@
-/* Attachment viewer. Keep rotation and file navigation independent of report reading. */
-window.CentletViewer=({icon,load,count=1,index=0})=>{
-  const d=document.createElement('dialog');
-  d.className='file-viewer';
-  d.setAttribute('aria-label','Attachment preview');
-  const control=(id,glyph,label)=>`<button type="button" class="icon-button" data-tool="${id}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`;
-  d.innerHTML=`<div class="dialog-content">
-    <div class="sheet-handle" aria-hidden="true"></div>
-    <div class="dialog-head">
-      ${count>1?control('prev','left','Previous attachment'):''}
-      <div class="viewer-name"><h2></h2><small></small></div>
-      ${count>1?control('next','right','Next attachment'):''}
-      <a class="icon-button" data-download hidden></a>
-      <button class="icon-button" data-close aria-label="Close preview">${icon('close')}</button>
+/* One media dialog for reports, saved receipts and unsaved attachments.
+   Only the report generator can request a transaction appendix. */
+window.CentletViewer=({load,report,names=[],index=0})=>{
+  const {icon,glassButton}=window.CentletCloud;
+  const multiple=names.length>1;
+  const dialog=document.createElement('dialog');
+  dialog.className='file-viewer';
+  dialog.setAttribute('aria-labelledby','reader-title');
+  dialog.innerHTML=`<div class="dialog-content">
+    <header class="reader-head">
+      ${glassButton('close','Close preview',{'data-close':''})}
+      <h2 id="reader-title" aria-live="polite">${multiple?
+        `<button type="button" aria-controls="reader-files" aria-expanded="false"><span></span>${icon('down')}<small></small></button>`:
+        '<span></span>'}</h2>
+      ${glassButton('share','Share or download',{'data-tool':'share',disabled:'','aria-expanded':false,'aria-controls':'reader-share'})}
+      ${multiple?'<div class="reader-menu" id="reader-files" role="group" aria-label="Attachments" hidden></div>':''}
+      <div class="reader-menu" id="reader-share" hidden>
+        <button type="button" data-share-file hidden>${icon('share')}<span></span></button>
+        <a data-download></a>
+        <div class="reader-notice" role="status"></div>
+      </div>
+    </header>
+    <div class="reader-scroll" tabindex="0" role="region" aria-label="${report?'Report pages':'Attachment preview'}">
+      ${report?`<div class="reader-meta"><span></span>
+        <label class="report-option">Transactions <span class="switch"><input type="checkbox" role="switch" id="include-entries"><span></span></span></label>
+      </div>`:''}
+      <div class="reader-status" role="status"></div>
+      <div class="reader-pages"></div>
     </div>
-    <div class="viewer-stage"><div class="viewer-paper"></div><span class="viewer-message" role="status"></span></div>
-    <div class="viewer-footer">
-      <div class="paper-pages" role="group" aria-label="Attachment pages" hidden></div>
-      <div class="viewer-tools">${control('out','minus','Zoom out')}<output>100%</output>${control('in','plus','Zoom in')}
-        ${control('fit','fit','Fit to screen')}${control('turn','rotate','Rotate clockwise')}</div>
-    </div></div>`;
-  const q=selector=>d.querySelector(selector),tool=name=>q('[data-tool="'+name+'"]');
-  const stage=q('.viewer-stage'),paper=q('.viewer-paper'),msg=q('.viewer-message'),pager=q('.paper-pages'),download=q('[data-download]');
-  const title=q('h2'),subtitle=q('small');
-  let documentTask,renderTask,doc,link,selected=1,serial=0,drawId=0;
-  let zoom=1,angle=0,dx=0,dy=0,width=0,height=0;
-  const clamp=(n,max)=>Math.min(max,Math.max(-max,n));
-  function transform(){
-    if(!width||!stage.clientWidth)return;
-    const rotated=angle%180!==0,w=rotated?height:width,h=rotated?width:height;
-    const fit=Math.min((stage.clientWidth-20)/w,(stage.clientHeight-20)/h);
-    dx=clamp(dx,Math.max(0,(w*fit*zoom-stage.clientWidth)/2+10));
-    dy=clamp(dy,Math.max(0,(h*fit*zoom-stage.clientHeight)/2+10));
-    paper.style.width=width*fit+'px';paper.style.height=height*fit+'px';
-    paper.style.transform=`translate(-50%,-50%) translate(${dx}px,${dy}px) scale(${zoom}) rotate(${angle}deg)`;
-    stage.classList.toggle('enlarged',zoom>1);
-    q('output').textContent=Math.round(zoom*100)+'%';
-    tool('out').disabled=zoom<=1;tool('in').disabled=zoom>=6;
+  </div>`;
+  const q=sel=>dialog.querySelector(sel);
+  const control=name=>q('[data-tool="'+name+'"]');
+  const stage=q('.reader-scroll'),stack=q('.reader-pages'),status=q('.reader-status');
+  const title=q('#reader-title span'),chooser=q('#reader-title button'),choices=q('#reader-files');
+  const options=control('share'),share=q('[data-share-file]'),download=q('[data-download]');
+  const details=q('#include-entries'),notice=q('.reader-notice');
+  let link,files,pages,picture,menuButton,version=0,zoom=1,rotation=0;
+
+  function closeMenu(focus=false){
+    if(!menuButton)return;
+    q('#'+menuButton.getAttribute('aria-controls')).hidden=true;
+    menuButton.setAttribute('aria-expanded','false');
+    if(focus)menuButton.focus({preventScroll:true});
+    menuButton=null;
   }
-  function reset(){zoom=1;dx=dy=angle=0;transform();}
-  function magnify(value,x,y){
-    const rect=stage.getBoundingClientRect(),next=Math.max(1,Math.min(6,value));
-    const ax=x==null?0:x-rect.left-rect.width/2,ay=y==null?0:y-rect.top-rect.height/2;
-    dx=ax+(dx-ax)*next/zoom;dy=ay+(dy-ay)*next/zoom;zoom=next;transform();
+  function bindMenu(button){
+    button.onclick=()=>{
+      const opening=button!==menuButton;
+      closeMenu();
+      if(!opening)return;
+      menuButton=button;
+      const menu=q('#'+button.getAttribute('aria-controls'));
+      menu.hidden=false;
+      button.setAttribute('aria-expanded','true');
+      (menu.querySelector('[aria-pressed=true]')||menu.querySelector('button:not([hidden]),a')).focus({preventScroll:true});
+    };
   }
-  function clear(){
-    serial++;drawId++;
-    renderTask?.cancel();documentTask?.destroy().catch(()=>{});
-    renderTask=documentTask=doc=null;
-    paper.replaceChildren();width=height=0;
-    if(link)URL.revokeObjectURL(link);
-    link=null;download.hidden=true;download.removeAttribute('href');
-    pager.hidden=true;
+  bindMenu(options);
+  if(multiple){
+    bindMenu(chooser);
+    names.forEach((name,i)=>{
+      const button=document.createElement('button');
+      button.type='button';
+      button.innerHTML=`<span></span>${icon('check')}`;
+      button.querySelector('span').textContent=name;
+      button.onclick=()=>{
+        closeMenu(true);
+        if(i!==index){index=i;prepare();}
+      };
+      choices.append(button);
+    });
   }
-  function pages(){
-    const total=doc.numPages;
-    pager.hidden=total===1;
-    if(pager.hidden)return;
-    const jump=(n,label,glyph)=>`<button class="icon-button" aria-label="${label}" data-sheet="${n}" ${n<1||n>total?'disabled':''}>${icon(glyph)}</button>`;
-    const numbers=total>6?`<span aria-live="polite">${selected} / ${total}</span>`:
-      Array.from({length:total},(_,i)=>`<button data-sheet="${i+1}" aria-label="Page ${i+1}" ${i+1===selected?'aria-current="page"':''}>${i+1}</button>`).join('');
-    pager.innerHTML=jump(selected-1,'Previous page','left')+numbers+jump(selected+1,'Next page','right');
-  }
-  async function page(n){
-    if(!doc||n<1||n>doc.numPages)return;
-    const ticket=++drawId;
-    const fromPager=pager.contains(document.activeElement);
-    selected=n;renderTask?.cancel();pages();
-    if(fromPager||paper.contains(document.activeElement)){
-      (pager.querySelector('[aria-current="page"]')||pager.querySelector('button:enabled')||q('[data-close]')).focus({preventScroll:true});
+  dialog.addEventListener('click',e=>{
+    if(!e.target.closest('.reader-menu,[aria-controls]'))closeMenu();
+  });
+  dialog.addEventListener('focusin',e=>{
+    if(menuButton&&e.target!==menuButton&&!e.target.closest('.reader-menu'))closeMenu();
+  });
+  dialog.addEventListener('cancel',e=>{
+    if(menuButton){e.preventDefault();e.stopImmediatePropagation();closeMenu(true);}
+  });
+  download.onclick=()=>closeMenu(true);
+  share.onclick=async()=>{
+    const stamp=version;
+    try{
+      await navigator.share({files,title:report?'Centlet financial report':title.textContent});
+      if(stamp===version)closeMenu(true);
+    }catch(e){
+      if(stamp===version&&e.name!=='AbortError')notice.textContent='Couldn’t share this file. Download it to share a copy.';
     }
-    const busy=setTimeout(()=>{if(ticket===drawId)msg.textContent='Loading page…';},180);
-    try{
-      const pdfPage=await doc.getPage(n);
-      if(ticket!==drawId)return;
-      const base=pdfPage.getViewport({scale:1});
-      const scale=Math.min(2500/Math.max(base.width,base.height),4);
-      const viewport=pdfPage.getViewport({scale});
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-      const description='Page '+n;
-      canvas.setAttribute('aria-label',description);
-      renderTask=pdfPage.render({canvasContext:canvas.getContext('2d'),viewport});
-      await renderTask.promise;
-      if(ticket!==drawId)return;
-      pdfPage.cleanup();
-      paper.replaceChildren(canvas);
-      width=base.width;height=base.height;
-      msg.textContent='';reset();
-    }catch{
-      if(ticket===drawId){paper.replaceChildren();msg.textContent='Preview unavailable. Download the PDF to open it.';}
-    }finally{clearTimeout(busy);}
+  };
+  function offerFile({source,name},isPDF){
+    link=URL.createObjectURL(source);
+    download.href=link;download.download=name;
+    const type=isPDF?'PDF':'image';
+    download.classList.toggle('pdf-button',isPDF);
+    download.innerHTML=icon(isPDF?'pdf':'download')+'Download '+type;
+    files=[new File([source],name,{type:source.type})];
+    share.querySelector('span').textContent='Share '+type;
+    share.hidden=true;
+    try{share.hidden=!(navigator.share&&navigator.canShare?.({files}));}catch{}
+    options.title='Share or download '+type;
+    options.setAttribute('aria-label',options.title);
+    options.disabled=false;
   }
-  async function open(i,n=1){
-    if(i<0||i>=count)return;
-    clear();index=i;
-    const ticket=serial;
-    if(count>1){tool('prev').disabled=!i;tool('next').disabled=i===count-1;}
-    title.textContent='Attachment';
-    subtitle.textContent='';
-    msg.textContent='Opening attachment…';
+  function sizePicture(){
+    if(!picture)return;
+    const ratio=picture.naturalWidth/picture.naturalHeight,turned=rotation%180!==0;
+    const aspect=turned?1/ratio:ratio;
+    const room=stage.clientHeight-parseFloat(getComputedStyle(stage).paddingBottom)-12;
+    stack.style.setProperty('--fit',Math.max(1,room*aspect)+'px');
+    picture.parentElement.style.aspectRatio=String(aspect);
+    picture.style.width=(turned?100*ratio:100)+'%';
+    picture.style.transform='translate(-50%,-50%) rotate('+rotation+'deg)';
+  }
+  const resize=new ResizeObserver(sizePicture);
+  function clear(){
+    version++;
+    closeMenu();
+    pages?.destroy();
+    pages=picture=files=null;
+    if(link)URL.revokeObjectURL(link);
+    link=null;download.removeAttribute('href');options.disabled=true;
+    notice.textContent='';
+    stack.replaceChildren();
+    stack.style.removeProperty('--fit');
+    stack.style.removeProperty('--zoom');
+    stack.classList.remove('zoomed');
+    zoom=1;rotation=0;
+    tap=pinch=drag=null;
+    stage.scrollTo(0,0);
+  }
+  async function prepare(initial=1){
+    clear();
+    const stamp=version;
+    title.textContent=report?report.title:names[index]||'Attachment';
+    title.title=title.textContent;
+    if(multiple){
+      q('#reader-title small').textContent=(index+1)+' of '+names.length;
+      chooser.setAttribute('aria-label','Choose attachment, '+(index+1)+' of '+names.length+', '+title.textContent);
+      Array.from(choices.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+    }
+    status.textContent=report?'Preparing report…':'Opening attachment…';
     try{
-      const {source,name}=await load(i);
-      if(ticket!==serial||!d.isConnected)return;
-      title.textContent=name;
-      subtitle.textContent=(i+1)+' of '+count;
-      link=URL.createObjectURL(source);
-      const isPDF=source.type==='application/pdf';
-      download.classList.toggle('pdf-button',isPDF);
-      download.innerHTML=icon(isPDF?'pdf':'download');
-      download.title=isPDF?'Download PDF':'Download';
-      download.setAttribute('aria-label',download.title);
-      download.href=link;download.download=name;download.hidden=false;
+      const file=await load({index,details:!!details?.checked});
+      if(stamp!==version)return;
+      const isPDF=file.source.type==='application/pdf';
+      offerFile(file,isPDF);
       if(isPDF){
-        const pdf=await import('/js/pdf.mjs');
-        const data=await source.arrayBuffer();
-        if(ticket!==serial)return;
-        pdf.GlobalWorkerOptions.workerSrc='/js/pdf.worker.mjs';
-        const task=pdf.getDocument({data,isEvalSupported:false,useWasm:false,enableXfa:false,
-          useSystemFonts:true,maxImageSize:24000000,disableAutoFetch:true});
-        documentTask=task;
-        const pdfDoc=await task.promise;
-        if(ticket!==serial)return;
-        doc=pdfDoc;
-        await page(Math.min(n,doc.numPages));
+        pages=window.CentletPDFPages(stage,stack);
+        await pages.open(file,initial);
       }else{
         const img=new Image();
-        img.alt=name;img.src=link;
+        img.alt=file.name;img.src=link;
         await img.decode();
-        if(ticket!==serial)return;
-        paper.replaceChildren(img);
-        width=img.naturalWidth;height=img.naturalHeight;msg.textContent='';reset();
+        if(stamp!==version)return;
+        const sheet=document.createElement('div');
+        sheet.className='viewer-paper picture';
+        sheet.append(img);stack.append(sheet);
+        picture=img;sizePicture();
       }
-    }catch(e){
-      if(ticket!==serial)return;
-      msg.textContent=link?'Preview unavailable. Download the file to open it.':e.status===404?'File not available. Restore it to the uploads folder and try again.':
+      if(stamp!==version)return;
+      status.textContent='';
+    }catch(error){
+      if(stamp!==version)return;
+      status.textContent=link?'Preview unavailable. Use Share to download the file.':
+        report?'Couldn’t prepare this report. Try a shorter period or reconnect.':
+        error.status===404?'File not available. Restore it to the uploads folder and try again.':
         'Unable to open this file. Check your connection.';
     }
   }
-  const observer=new ResizeObserver(transform);
-  d.addEventListener('click',e=>{
-    const button=e.target.closest('button');
-    if(!button)return;
-    if(button.dataset.sheet){page(+button.dataset.sheet);return;}
-    switch(button.dataset.tool){
-      case 'in':magnify(zoom*1.4);break;
-      case 'out':magnify(zoom/1.4);break;
-      case 'turn':angle=(angle+90)%360;dx=dy=0;transform();break;
-      case 'fit':reset();break;
-      case 'prev':open(index-1);break;
-      case 'next':open(index+1);break;
-    }
-  });
-  d.onkeydown=e=>{
-    if(['ArrowRight','ArrowLeft'].includes(e.key)){
-      const dir=e.key==='ArrowLeft'?-1:1;
-      if(doc)page(selected+dir);else open(index+dir);
-    }else if(['=','+','-','0'].includes(e.key)&&!e.ctrlKey&&!e.metaKey){
-      if(e.key==='0')reset();else magnify(zoom*(e.key==='-'?1/1.4:1.4));
-    }else return;
+
+  // Pinch, double-tap and desktop zoom keep the point being read under the pointer.
+  const maximum=()=>report?4:6;
+  function magnify(value,x,y){
+    const next=Math.min(maximum(),Math.max(1,value));
+    if(next===zoom||!stack.children.length)return;
+    const frame=stage.getBoundingClientRect(),before=stack.getBoundingClientRect();
+    x??=frame.left+frame.width/2;y??=frame.top+frame.height/2;
+    const ax=(x-before.left)/before.width,ay=(y-before.top)/before.height;
+    stack.style.setProperty('--zoom',next);
+    stack.classList.toggle('zoomed',next>1);
+    zoom=next;
+    const after=stack.getBoundingClientRect();
+    stage.scrollBy({left:after.left+ax*after.width-x,top:after.top+ay*after.height-y,behavior:'instant'});
+  }
+  const toggle=(x,y)=>magnify(zoom>1?1:2.3,x,y);
+  function changeView(action){
+    if(action==='turn'||action==='fit'){
+      magnify(1);
+      const next=action==='fit'?0:(rotation+90)%360;
+      if(rotation!==next){
+        rotation=next;
+        if(picture)sizePicture();
+        else pages?.rotate(rotation);
+      }
+    }else magnify(zoom*(action==='in'?1.4:1/1.4));
+  }
+  let drag,pinch,tap,lastTouch=-Infinity;
+  const distance=([a,b])=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)||1;
+  stage.addEventListener('touchstart',e=>{
+    if(e.touches.length===2){tap=null;pinch={distance:distance(e.touches),zoom};}
+  },{passive:true});
+  stage.addEventListener('touchmove',e=>{
+    if(!pinch||e.touches.length!==2)return;
     e.preventDefault();
+    const [a,b]=e.touches;
+    magnify(pinch.zoom*distance(e.touches)/pinch.distance,(a.clientX+b.clientX)/2,(a.clientY+b.clientY)/2);
+  },{passive:false});
+  stage.ontouchcancel=()=>{pinch=tap=null;};
+  stage.ontouchend=e=>{
+    lastTouch=performance.now();
+    if(pinch||e.touches.length||!e.target.closest('.viewer-paper')||e.target.closest('button')){
+      if(!e.touches.length)pinch=null;
+      tap=null;return;
+    }
+    const {clientX:x,clientY:y}=e.changedTouches[0];
+    if(tap&&lastTouch-tap.time<310&&Math.hypot(x-tap.x,y-tap.y)<26){toggle(x,y);tap=null;}
+    else tap={time:lastTouch,x,y};
+  };
+  stage.ondblclick=e=>{
+    if(performance.now()-lastTouch>500&&e.target.closest('.viewer-paper')&&!e.target.closest('button'))toggle(e.clientX,e.clientY);
   };
   stage.addEventListener('wheel',e=>{
-    if(e.ctrlKey||e.metaKey)return;
-    e.preventDefault();magnify(zoom*Math.exp(clamp(-e.deltaY*.002,1)),e.clientX,e.clientY);
+    if(!e.ctrlKey&&!e.metaKey&&!picture)return;
+    e.preventDefault();magnify(zoom*Math.exp(-e.deltaY*.004),e.clientX,e.clientY);
   },{passive:false});
-  stage.ondblclick=e=>{if(!e.target.closest('button'))magnify(zoom>1?1:2.5,e.clientX,e.clientY);};
-  const pointers=new Map();
-  const distance=()=>{
-    const [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y)||1;
-  };
+  // Touch panning uses native momentum scrolling. Drag a zoomed sheet with a mouse.
   stage.onpointerdown=e=>{
-    if(e.button||e.target.closest('button')||pointers.size>=2)return;
+    if(e.pointerType!=='mouse'||e.button||zoom===1||!e.target.closest('.viewer-paper')||e.target.closest('button'))return;
     stage.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    drag={x:e.clientX+stage.scrollLeft,y:e.clientY+stage.scrollTop};
   };
   stage.onpointermove=e=>{
-    const p=pointers.get(e.pointerId);
-    if(!p)return;
-    const before=pointers.size===2?distance():0;
-    dx+=(e.clientX-p.x)/pointers.size;dy+=(e.clientY-p.y)/pointers.size;
-    p.x=e.clientX;p.y=e.clientY;
-    if(before){
-      const [a,b]=pointers.values();
-      magnify(zoom*distance()/before,(a.x+b.x)/2,(a.y+b.y)/2);
-    }else transform();
+    if(drag&&stage.hasPointerCapture(e.pointerId))stage.scrollTo(drag.x-e.clientX,drag.y-e.clientY);
   };
-  stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=e=>pointers.delete(e.pointerId);
-  d.addEventListener('close',()=>{observer.disconnect();clear();},{once:true});
-  document.body.append(d);
-  window.CentletMotion.show(d);
-  observer.observe(stage);open(index);
+  stage.onlostpointercapture=()=>{drag=null;};
+  dialog.onkeydown=e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey||menuButton)return;
+    if(!report&&e.key.toLowerCase()==='r'&&stack.children.length){
+      e.preventDefault();changeView('turn');
+    }else if(['=','+','-','0'].includes(e.key)){
+      e.preventDefault();changeView(e.key==='0'?'fit':e.key==='-'?'out':'in');
+    }else if(['ArrowLeft','ArrowRight'].includes(e.key)&&zoom===1){
+      const direction=e.key==='ArrowLeft'?-1:1;
+      if(pages&&stack.childElementCount>1)pages.step(direction);
+      else if(multiple&&names[index+direction]){index+=direction;prepare();}
+      else return;
+      e.preventDefault();
+    }else if(['PageDown','PageUp','Home','End'].includes(e.key))stage.focus({preventScroll:true});
+  };
+  if(report){
+    q('.reader-meta > span').textContent=report.subtitle;
+    details.onchange=()=>prepare();
+  }
+  dialog.addEventListener('close',()=>{resize.disconnect();clear();},{once:true});
+  document.body.append(dialog);
+  window.CentletMotion.show(dialog);
+  resize.observe(stage);
+  prepare(report?.initial);
+  return dialog;
 };

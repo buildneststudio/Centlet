@@ -78,7 +78,7 @@ test('Account lifecycle on a disposable local server',async t=>{
       const csp=response.headers.get('content-security-policy').split(';').map(part=>part.trim());
       assert.ok(csp.includes("script-src 'self'")&&csp.includes("connect-src 'self'"),path);
       assert.ok(csp.includes("frame-ancestors 'none'"),path);
-      assert.equal(csp.includes("frame-src blob:"),path.startsWith('/preview.html'));
+      assert.ok(csp.includes("default-src 'none'")&&!csp.some(rule=>rule.startsWith('frame-src ')),path);
       const scripts=(await response.text()).match(/<script\b[^>]*>/gi)||[];
       assert.equal(scripts.length>0,path!=='/closed.html');
       for(const script of scripts)assert.match(script,/\bdata-cfasync="false"[^>]*\ssrc="\/js\//,path);
@@ -469,7 +469,8 @@ test('Account lifecycle on a disposable local server',async t=>{
     const start=Date.now(),full=await archive();
     assert.equal(full.receipts,1);
     assert.equal(full.entries,state.ledger.transactions.length+3+state.ledger.budgets.length);
-    assert.ok(Number(full.bytes)<2100000);
+    assert.equal(full.verified,true);
+    assert.ok(Number(full.bytes)>raw.length);
     const file=await transaction(async q=>{
       await scope(q,id);
       const [entry]=await q('SELECT locator,octet_length(wrapped_key) AS length FROM files WHERE user_id=$1 AND id=$2',[id,key]);
@@ -509,7 +510,7 @@ test('Account lifecycle on a disposable local server',async t=>{
     const began=Date.now();
     try{
       await first('copy-restore',{id:full.id,rev:rev+1,confirm:true});
-      await first('file',{key},404);
+      assert.ok((await first('file',{key})).bytes===bytes);
     }finally{await fs.rename(file+'.moved',file);}
     console.log('ZIP restore in ms',Date.now()-began);
     const after=await first('backup');
@@ -519,6 +520,7 @@ test('Account lifecycle on a disposable local server',async t=>{
     const saved=await require('./server/storage').archivePath(id,full.id,false,false);
     assert.equal((await fs.stat(saved)).size,Number(full.bytes)+Math.ceil(Number(full.bytes)/1048576)*28);
     await fs.truncate(saved,80);
+    await first('copy-download',{id:full.id},409);
     await first('copy-restore',{id:full.id,rev:after.rev,confirm:true},400);
     assert.equal((await first('backup')).rev,after.rev);
     assert.ok((await first('file',{key})).bytes===bytes);

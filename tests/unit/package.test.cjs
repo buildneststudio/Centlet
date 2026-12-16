@@ -67,7 +67,7 @@ test('source installer has the server, schema, web manifest and mobile icons',t=
   assert.doesNotMatch(read(out,'compose.yaml'),/ghcr\.io|CENTLET_VERSION/);
   const manifest=JSON.parse(read(out,'app/public/manifest.webmanifest'));
   const files=['server/start.js','server/postgres.js','server/audit.sql','package-lock.json','Dockerfile','.dockerignore',
-    'server/receipt-format.js','public/js/report-reader.js','public/js/warranty-data.js',
+    'server/receipt-format.js','public/js/viewer.js','public/js/report-reader.js','public/js/warranty-data.js',
     'public/js/warranties.js','public/css/warranties.css',
     'public/index.html','public/js/welcome.js','public/css/welcome.css',
     ...['calendar','wallet','receipt','donut'].map(name=>'public/assets/centlet-'+name+'.webp'),

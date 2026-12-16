@@ -17,6 +17,23 @@ const get=(p,s)=>p.locator(s).last(),click=(p,s)=>get(p,s).click(),fill=(p,k,v)=
 const submit=p=>click(p,'form [type=submit]'),text=(p,s)=>p.getByText(s,{exact:true}).last().waitFor();
 const pause=n=>new Promise(r=>setTimeout(r,n));
 const ready=async p=>{await p.waitForSelector('.topbar');await p.waitForSelector('#splash',{state:'detached'});};
+async function checkGlass(p,selector){
+  assert(await p.locator(selector).evaluateAll(buttons=>buttons.length>0&&buttons.every(button=>{
+    const style=getComputedStyle(button);
+    return button.classList.contains('glass-action')&&button.offsetWidth===button.offsetHeight&&
+      button.offsetWidth>=40&&style.borderRadius==='50%'&&style.backgroundImage.includes('gradient')&&
+      button.getAttribute('aria-label');
+  })),selector+' has round, labelled glass controls');
+}
+async function downloadPreview(p){
+  await click(p,'.file-viewer [data-tool=share]');
+  assert(!await p.locator('#reader-share [data-tool],.reader-tools').count(),'the Share menu contains only file actions');
+  assert(await p.getByRole('link',{name:'Download PDF'}).isVisible(),'PDF available from Share');
+  const [download]=await Promise.all([p.waitForEvent('download'),click(p,'.file-viewer [data-download]')]);
+  const stream=await download.createReadStream(),chunks=[];
+  for await(const chunk of stream)chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
 async function checkPdfIcon(p,selector){
   assert(await get(p,selector).evaluate(el=>
     el.matches('.pdf-button')&&!el.textContent.trim()&&el.getAttribute('aria-label')?.includes('PDF')&&
@@ -466,6 +483,7 @@ async function checkNavigation(p){
   await click(p,'[data-file]');
   await click(p,'[data-read]');
   await p.waitForSelector('.log-lines');
+  await click(p,'.log-lines summary');
   const preview=await get(p,'.log-lines').innerText();
   assert(preview.includes('requestId')&&!preview.includes('scope')&&profiles.every(a=>!preview.includes(a.email)&&!preview.includes(a.desc)),'scoped preview');
   await click(p,'[data-back]');
@@ -609,6 +627,7 @@ async function closed(p){
   assert(profiles.every(x=>!p.url().includes(x.email)),'closed');
 }
 async function checkListSearch(p,query){
+  await checkGlass(p,'main .ledger-controls .tool-button');
   const field=p.locator('main .ledger-controls .compact-search'),toggle=field.locator('[data-search-toggle]');
   const input=field.getByRole('searchbox'),list=p.locator('main .entry-list');
   const before=await list.boundingBox(),icon=await toggle.boundingBox(),count=await list.locator('.entry-row').count();
@@ -797,12 +816,7 @@ async function checkLongLists(p,go,save){
   await p.waitForSelector('.viewer-paper canvas');
   assert(await get(p,'#reader-title').innerText()==='Filtered report'&&
     await p.locator('.reader-pages .viewer-paper').count()>1,'selected subscription has its own appendix');
-  await click(p,'.file-viewer [data-tool=share]');
-  assert(await p.getByRole('link',{name:'Download PDF'}).isVisible(),'PDF available from Share');
-  const [download]=await Promise.all([p.waitForEvent('download'),click(p,'.file-viewer [data-download]')]);
-  const stream=await download.createReadStream(),chunks=[];
-  for await(const chunk of stream)chunks.push(chunk);
-  assert(Buffer.concat(chunks).subarray(0,5).toString()==='%PDF-','download contains a PDF');
+  assert((await downloadPreview(p)).subarray(0,5).toString()==='%PDF-','download contains a PDF');
   await p.keyboard.press('Escape');await p.waitForSelector('.file-viewer',{state:'detached'});
   await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
 }
@@ -1141,6 +1155,43 @@ async function checkPaymentFlows(browser){
     assert(await get(p,panel).evaluate(el=>el.scrollWidth<=el.clientWidth+1 && Math.abs(innerHeight-el.getBoundingClientRect().bottom)<2),'mobile picker fit '+panel);
   }
 }
+async function checkAttachmentReader(p,description){
+  await click(p,'.chart-pdf');
+  await p.waitForSelector('.viewer-paper canvas');
+  await checkGlass(p,'.reader-head > button');
+  const buffer=await downloadPreview(p);
+  await click(p,'.file-viewer [data-close]');
+  await p.waitForSelector('.file-viewer',{state:'detached'});
+  await click(p,'[data-action=edit-entry]');
+  assert(await get(p,'[name=description]').inputValue()===description&&!await p.locator('gift').count(),'literal punctuation and angle brackets survive save, reload and edit');
+  await checkGlass(p,'.dialog-head [data-close]');
+  await get(p,'#receipt-files').setInputFiles({name:'Receipt & notes.pdf',mimeType:'application/pdf',buffer});
+  await click(p,'.receipt-open[data-view="1"]');
+  await p.waitForSelector('.reader-pages canvas');
+  assert(await p.locator('.reader-pages .viewer-paper').count()===4&&
+    !await p.locator('.viewer-footer,#include-entries,.viewer-paper button').count(),'uploaded PDF scrolls without report options or a footer');
+  assert(buffer.equals(await downloadPreview(p)),'attachment download matches the original PDF');
+  await click(p,'#reader-title button');
+  await click(p,'#reader-files button:first-child');
+  await p.waitForSelector('.reader-pages img');
+  assert(await p.locator('.file-viewer img').evaluate(el=>el.complete&&el.naturalWidth>0),'preview media');
+  assert(!await p.locator('.file-viewer [data-download].pdf-button').count(),'image download keeps the download arrow');
+  const paper=get(p,'.viewer-paper'),width=(await paper.boundingBox()).width;
+  await click(p,'[data-tool=share]');
+  assert(!await p.locator('#reader-share [data-tool],.reader-tools').count(),'no zoom buttons in the attachment menu');
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('+');
+  assert((await paper.boundingBox()).width>width,'attachment zoom');
+  await p.keyboard.press('0');
+  assert(Math.abs((await paper.boundingBox()).width-width)<1,'attachment fit');
+  await click(p,'[data-tool=share]');
+  await p.keyboard.press('Escape');
+  assert(await get(p,'#reader-share').isHidden()&&await get(p,'.file-viewer').isVisible(),'Escape closes the menu first');
+  await p.keyboard.press('Escape');await p.waitForSelector('.file-viewer',{state:'detached'});
+  assert(await get(p,'[name=description]').inputValue()===description&&await p.locator('.receipt-open').count()===2,
+    'preview preserves the editor and unsaved attachment');
+  await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});
+}
 async function main(browser){
   await checkCompactWelcome(browser);
   await checkPaymentFlows(browser);
@@ -1151,17 +1202,7 @@ async function main(browser){
   const [a,b,c]=profiles;
   const shadow=await open(first.context());
   await shadow.goto(site);await ready(shadow);
-  await click(shadow,'[data-action=edit-entry]');
-  assert(await get(shadow,'[name=description]').inputValue()===a.desc&&!await shadow.locator('gift').count(),'literal punctuation and angle brackets survive save, reload and edit');
-  await click(shadow,'.receipt-open');
-  await shadow.waitForSelector('.file-viewer img');
-  assert(await shadow.locator('.file-viewer img').evaluate(el=>el.complete&&el.naturalWidth>0),'preview media');
-  assert(!await shadow.locator('.file-viewer [data-download].pdf-button').count(),'image download keeps the download arrow');
-  await click(shadow,'[data-tool=in]');
-  assert(await get(shadow,'.file-viewer output').innerText()!=='100%','attachment zoom');
-  await shadow.keyboard.press('Escape');await shadow.waitForSelector('.file-viewer',{state:'detached'});
-  assert(await get(shadow,'[name=description]').inputValue()===a.desc,'preview preserves the editor');
-  await shadow.keyboard.press('Escape');await shadow.waitForSelector('dialog[open]',{state:'detached'});
+  await checkAttachmentReader(shadow,a.desc);
   await logout(shadow);await login(shadow,a);await own(shadow,a);
   console.log('Private in-app preview and zoom passed.');
   await closed(first);await click(first,'a');await ready(first);await own(first,a);

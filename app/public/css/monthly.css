@@ -104,92 +104,82 @@
 @keyframes month-enter {from{transform:scaleX(0)}}
 @keyframes month-ring {from{opacity:.5;transform:scale(.94)}}
 
-dialog.file-viewer {width:min(96vw,1090px);height:93dvh;max-height:96dvh;overflow:hidden;background:var(--surface)}
-.file-viewer .dialog-content {padding:0;display:flex;flex-direction:column;min-height:0;height:100%}
-.file-viewer .dialog-head {padding:10px 16px;gap:8px;margin:0;flex:none}
-.viewer-name {min-width:0;flex:1}
-.viewer-name h2,.viewer-name small {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;display:block}
-.viewer-name h2 {font-size:17px;letter-spacing:-.025em;margin:0}
-.viewer-name small {font-size:13px;color:var(--muted);margin-top:2px}
-.file-viewer .icon-button {color:var(--blue);background:var(--soft);flex:none;width:38px;height:38px;text-decoration:none}
-.file-viewer .icon-button:disabled {opacity:.38}
-.viewer-stage {flex:1;min-height:0;overflow:hidden;position:relative;touch-action:none;user-select:none;background:var(--soft);display:grid;place-items:center;color:var(--muted)}
-.viewer-stage.enlarged {cursor:grab}
-.viewer-stage.enlarged:active {cursor:grabbing}
-.viewer-paper {position:absolute;top:50%;left:50%;box-shadow:0 4px 24px #142b5021;transform-origin:center}
-.viewer-paper img,.viewer-paper canvas {width:100%;height:100%;display:block;pointer-events:none}
-.viewer-paper button {position:absolute;left:52%;width:41%;height:4.95%;border-radius:6px}
-.viewer-paper button:hover {background:#2365ff12}
-.viewer-message:not(:empty) {position:relative;padding:12px 18px;background:var(--surface);font-size:15px;text-align:center;border-radius:16px;margin:12px}
-.viewer-footer,.viewer-tools,.paper-pages {display:flex;align-items:center;gap:8px;justify-content:center}
-.viewer-footer {padding:9px 12px max(10px,env(safe-area-inset-bottom));flex-wrap:wrap;gap:8px 30px}
-.viewer-tools output,.paper-pages span {text-align:center;font-variant-numeric:tabular-nums;font-size:14px;min-width:47px}
-.viewer-tools [data-tool="fit"] {margin-left:10px}
-.paper-pages [data-sheet] {height:36px;min-width:34px;border-radius:12px;font-size:14px}
-.paper-pages [aria-current] {background:var(--blue);color:var(--surface);font-weight:600}
-@media(max-width:640px){
-  dialog.file-viewer {width:100%;max-width:100%;height:96dvh;margin:auto 0 0;border-radius:24px 24px 0 0}
-  .file-viewer .sheet-handle {margin:9px auto 1px;flex:none}
-  .file-viewer .dialog-head {padding:9px 11px;gap:6px}
-  .file-viewer .icon-button {width:37px;height:40px}
-  .viewer-name h2 {font-size:15px}
-  .viewer-name small {font-size:12px}
-  .viewer-footer {gap:5px}
-  .paper-pages {gap:3px}
-  .viewer-tools {gap:9px}
-}
-
-/* Report chrome stays outside the scrolling print surface, in both themes. */
-dialog.file-viewer.month-preview {
-  width:min(96vw,860px);--reader:#f8f8fa;--chrome:#fff;--ink:#14171c;--rim:#151a2421;
+/* One fixed header above a continuous scroll surface for reports, receipts and images. */
+dialog.file-viewer {
+  --reader:#f8f8fa;--chrome:#fff;--ink:#14171c;--rim:#151a2421;
+  width:min(96vw,860px);height:93dvh;max-height:96dvh;overflow:hidden;
   color:var(--ink);background:var(--reader)
 }
-[data-theme=dark] dialog.month-preview {--reader:#19191b;--chrome:#252527;--ink:#fff;--rim:#ffffff30}
-.month-preview .dialog-content {overflow:hidden}
+[data-theme=dark] dialog.file-viewer {--reader:#19191b;--chrome:#252527;--ink:#fff;--rim:#ffffff30}
+.file-viewer .dialog-content {padding:0;display:flex;flex-direction:column;min-height:0;height:100%;overflow:hidden}
 .reader-head {
-  display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;position:relative;z-index:2;
-  padding:10px 14px;flex:none;background:linear-gradient(var(--chrome),var(--reader))
+  display:grid;grid-template-columns:var(--action-size) minmax(0,1fr) var(--action-size);gap:10px;
+  align-items:center;position:relative;z-index:2;padding:10px 14px;flex:none;
+  background:linear-gradient(var(--chrome),var(--reader));touch-action:none;user-select:none;-webkit-user-select:none
 }
-.reader-head h2 {text-align:center;font-size:17px;font-weight:650;letter-spacing:-.02em;margin:0}
-.reader-meta > span {overflow-wrap:anywhere;min-width:0}
-.reader-meta .report-option {flex-shrink:0}
-.reader-head .icon-button {
-  width:44px;height:44px;border-radius:50%;color:var(--ink);border:1px solid var(--rim);
-  background:linear-gradient(140deg,color-mix(in srgb,var(--chrome) 92%,white),var(--reader));
-  box-shadow:inset 0 1px 2px #ffffff1c,0 1px 3px #0000000a
+.reader-head h2 {
+  text-align:center;font-size:17px;line-height:1.25;font-weight:650;letter-spacing:-.02em;margin:0;min-width:0
 }
-.reader-head .icon {width:23px;height:23px}
-.reader-head .icon-button:is(:hover,[aria-expanded=true]) {background:var(--soft)}
-#reader-share {
+.reader-head h2 span {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reader-head h2 button {
+  display:inline-grid;grid-template-columns:minmax(0,1fr) 16px;gap:1px 4px;align-content:center;align-items:center;
+  vertical-align:middle;min-height:44px;max-width:100%;border-radius:10px
+}
+.reader-head h2 .icon {width:16px;height:16px;color:var(--blue)}
+.reader-head h2 small {grid-column:1/-1;font-size:12px;color:var(--muted);font-weight:500}
+.reader-menu {
   position:absolute;top:calc(100% - 6px);right:13px;background:var(--chrome);border:1px solid var(--rim);
-  box-shadow:0 8px 36px #0002;border-radius:18px;padding:6px;width:220px;max-width:90%
+  box-shadow:0 8px 36px #0002;border-radius:18px;padding:6px;width:222px;max-width:90%;
+  max-height:calc(90dvh - 82px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y
 }
-#reader-share :is(button,a) {width:100%;min-height:46px;padding:0 12px;display:flex;align-items:center;gap:10px;
-  text-decoration:none;color:var(--ink);font-size:15px;font-weight:540;border-radius:12px}
-#reader-share :is(button,a):hover {background:var(--soft)}
-#reader-share .icon {color:var(--blue)}
+.reader-menu :is(button,a) {
+  width:100%;min-height:46px;padding:0 12px;display:flex;align-items:center;gap:10px;
+  text-decoration:none;color:var(--ink);font-size:15px;font-weight:540;border-radius:12px;text-align:left;outline-offset:-2px
+}
+.reader-menu :is(button:enabled,a):hover {background:var(--soft)}
+.reader-menu .icon {color:var(--blue)}
+#reader-files {right:0;left:0;width:340px;margin:auto}
+#reader-files button {justify-content:space-between;overflow-wrap:anywhere}
+#reader-files [aria-pressed=false] .icon {visibility:hidden}
 .reader-notice:not(:empty) {padding:8px 12px;font-size:13px;line-height:1.45}
 .reader-scroll {
-  overflow:auto;overscroll-behavior:contain;overflow-anchor:none;position:relative;min-height:0;flex:1;
-  touch-action:pan-x pan-y;scrollbar-width:none;padding-bottom:max(12px,env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;
+  position:relative;min-height:0;flex:1;touch-action:pan-x pan-y;scrollbar-width:none;
+  padding-bottom:max(12px,env(safe-area-inset-bottom));outline-offset:-3px;
   -webkit-mask-image:linear-gradient(transparent,#000 7px);mask-image:linear-gradient(transparent,#000 7px)
 }
 .reader-scroll::-webkit-scrollbar {display:none}
-.reader-meta {position:sticky;left:0;display:flex;justify-content:space-between;gap:8px;align-items:center;
-  font-size:13px;color:var(--muted);padding:9px 16px 13px;line-height:1.3;max-width:760px;margin:auto}
-.report-option {display:flex;align-items:center;gap:8px;font-weight:550;color:var(--ink);min-height:28px;cursor:pointer}
-.report-option .switch:has(:focus-visible) {outline:2px solid var(--blue);outline-offset:3px;border-radius:24px}
-.reader-status:not(:empty) {padding:35px 18px;text-align:center;font-size:15px;color:var(--muted)}
-.reader-pages {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;width:calc(min(740px,100% - 16px) * var(--zoom,1));margin:0 auto}
-.reader-pages .viewer-paper {
-  position:relative;top:auto;left:auto;width:100%;aspect-ratio:612/792;background:white;color-scheme:light;
-  box-shadow:0 2px 11px #00000012;cursor:zoom-in;user-select:none;-webkit-user-select:none
+.reader-meta {
+  position:sticky;left:0;flex:none;width:100%;display:flex;justify-content:space-between;gap:8px;align-items:center;
+  font-size:13px;color:var(--muted);padding:9px 16px 13px;line-height:1.3;max-width:760px;margin-inline:auto
 }
-.reader-pages.zoomed .viewer-paper {cursor:zoom-out}
-.reader-pages .viewer-paper.unavailable::after {content:"Page unavailable. Download the PDF to open it.";position:absolute;inset:30% 10%;text-align:center;color:#343943}
-.reader-pages .viewer-paper canvas {position:absolute;inset:0}
+.reader-meta > span {overflow-wrap:anywhere;min-width:0}
+.report-option {display:flex;align-items:center;gap:8px;font-weight:550;color:var(--ink);min-height:28px;cursor:pointer;flex:none}
+.report-option .switch:has(:focus-visible) {outline:2px solid var(--blue);outline-offset:3px;border-radius:24px}
+.reader-status:not(:empty) {position:absolute;inset:38% 0 auto;padding:18px;text-align:center;font-size:15px;color:var(--muted)}
+.reader-pages {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:8px;flex:none;
+  width:calc(min(var(--fit,740px),100% - 16px) * var(--zoom,1));margin:0 auto
+}
+.reader-scroll:not(:has(.reader-meta)) .reader-pages:has(.viewer-paper:only-child) {margin-block:auto}
+.reader-pages:empty {display:none}
+.viewer-paper {
+  position:relative;width:100%;background:white;color-scheme:light;box-shadow:0 2px 11px #00000012;
+  cursor:zoom-in;user-select:none;-webkit-user-select:none
+}
+.viewer-paper button {position:absolute;left:52%;width:41%;height:4.95%;border-radius:6px}
+.viewer-paper button:hover {background:#2365ff12}
+.viewer-paper canvas {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.viewer-paper.picture {background:transparent;box-shadow:none;overflow:clip}
+.viewer-paper img {position:absolute;top:50%;left:50%;display:block;pointer-events:none}
+.reader-pages.zoomed .viewer-paper {cursor:grab}
+.reader-pages.zoomed .viewer-paper:active {cursor:grabbing}
+.viewer-paper.unavailable::after {content:"Page unavailable. Download the PDF to open it.";position:absolute;inset:30% 10%;text-align:center;color:#343943}
 @media(max-width:650px){
-  dialog.file-viewer.month-preview {width:100%;height:calc(100dvh - max(18px,env(safe-area-inset-top)));max-height:none;margin:auto 0 0;border-radius:28px 28px 0 0}
+  dialog.file-viewer {
+    width:100%;max-width:100%;height:calc(100dvh - max(18px,env(safe-area-inset-top)));
+    max-height:none;margin:auto 0 0;border-radius:28px 28px 0 0
+  }
   .reader-meta {padding-block:5px 10px}
   .reader-head {padding-inline:12px}
 }

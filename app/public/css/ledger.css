@@ -156,30 +156,22 @@ main > :is(.ledger-panel,.records) > .entry-list {
   main > :is(.ledger-panel,.records) > .entry-list {overflow:visible;flex:none}
 }
 
-/* One light glass surface for mode selectors, search, filters and dismiss buttons. */
-:root:not([data-theme=dark]) :is(.toolbar .segmented,.warranty-filters .segmented,.tool-button.icon-button:not([aria-expanded=true]),.dialog-head .icon-button) {
-  background:linear-gradient(147deg,#fff 0%,#ecf5ff 47%,#deedff 100%);
-  border:1px solid #d1e3ff;box-shadow:inset 0 1px 2px #fffc,inset 0 0 0 1px #ffffff73,0 3px 10px #174eae17;
-  color:var(--blue)
+/* Match the finish of the adjacent round actions without changing tab selection. */
+.toolbar .segmented,.warranty-filters .segmented {
+  background:var(--action-glass);border-color:var(--action-rim);box-shadow:var(--action-shadow)
 }
 .toolbar .segmented[data-group=expense-view] button:not(.active) {color:var(--blue)}
 .ledger-controls {
-  --tool-width:42px;--tool-height:42px;--tool-gap:8px;--switch-width:90px;
-  --tool-space:calc(2 * var(--tool-width) + var(--tool-gap))
+  --tool-gap:8px;--switch-width:90px;
+  --tool-space:calc(2 * var(--action-size) + var(--tool-gap))
 }
-.ledger-panel .ledger-controls {--tool-space:calc(2 * (var(--tool-width) + var(--tool-gap)) + var(--switch-width))}
-.warranty-list .ledger-controls {--tool-space:var(--tool-width)}
+.ledger-panel .ledger-controls {--tool-space:calc(2 * (var(--action-size) + var(--tool-gap)) + var(--switch-width))}
+.warranty-list .ledger-controls {--tool-space:var(--action-size)}
 .ledger-controls .segmented[data-group=expense-view] {width:var(--switch-width);margin:0}
 .ledger-controls .list-tools {gap:var(--tool-gap)}
-.ledger-controls .toolbar .segmented button {min-height:34px}
-.ledger-controls .tool-button .icon {width:19px;height:19px}
-.ledger-controls .tool-button.is-filtered {border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
-.ledger-controls .tool-button.is-filtered::after {background:var(--blue)}
-@media(hover:hover) {
-  .tool-button:hover,.dialog-head .icon-button:hover {filter:brightness(.966)}
-}
+.ledger-controls .toolbar .segmented button {min-height:calc(var(--action-size) - 8px)}
 @media(max-width:410px) {
-  .ledger-controls {--tool-width:38px;--tool-gap:5px;--switch-width:77px}
+  .ledger-controls {--tool-gap:5px;--switch-width:77px}
 }
 
 .ledger-detail {

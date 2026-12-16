@@ -21,7 +21,7 @@ const files=[
   'assets/currency-flags.webp','assets/flag-icons.LICENSE.txt','assets/Inter-OFL.txt','assets/AGPL-3.0.txt',
   ...['calendar','wallet','receipt','donut'].map(name=>'assets/centlet-'+name+'.webp'),
   'css/app.css','css/account.css','css/welcome.css','css/insights.css','css/budgets.css','css/monthly.css','css/ledger.css',
-  'css/warranties.css','js/warranty-data.js','js/warranties.js',
+  'css/warranties.css','js/warranty-data.js','js/warranties.js','js/transfer-data.js','js/transfers.js',
   ...['access','welcome','client','copies','diagnostics','currencies','preview','settings','app','history','reports','budgets','icons','insights','monthly','ledger-views','viewer','report-reader','report-pdf','motion','receipts','store','pickers','reminders'].map(f=>'js/'+f+'.js'),
   ...fs.readdirSync('public/assets').filter(f=>f.endsWith('.svg')).map(f=>'assets/'+f)
 ];
@@ -84,6 +84,8 @@ function send(res,status,data){
 // A download link is a single-use lookup, bound to the same unlocked
 // session. It cannot authorize access on its own.
 const downloads=new Map();
+const exportsInProgress=new Map();
+setInterval(()=>{for(const [key,v] of exportsInProgress)if(v.expires<Date.now())exportsInProgress.delete(key);},15000).unref();
 setInterval(()=>{for(const [key,v] of downloads)if(v.expires<Date.now())downloads.delete(key);},15000).unref();
 let savingBytes=0;
 async function api(req,res,site){
@@ -91,7 +93,8 @@ async function api(req,res,site){
   const action=req.url.slice('/cloud-api/'.length);
   const type=action==='copy-part'?'application/octet-stream':'application/json';
   const native=req.method==='GET'&&/^(?:zip|logs)\/[a-f0-9]{64}$/.test(action);
-  observe(native?(action.startsWith('logs/')?'archive_download':'zip-download'):action,res);
+  const download=native&&downloads.get(action);
+  observe(native?(action.startsWith('logs/')?'archive_download':download?.export?'export_download':'zip-download'):action,res);
   if(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')fail('Invalid request.',403);
   if(!native&&(req.method!=='POST'||req.headers.origin!==site.url.origin||req.headers['x-centlet']!=='1'||req.headers['content-type']!==type))fail('Invalid request.',403);
   if(action==='config')return send(res,200,{test:testMail,allowSignups});
@@ -104,6 +107,24 @@ async function api(req,res,site){
     const item=downloads.get(action);
     if(!item||item.expires<Date.now()||item.sid!==read('session'))fail('Request a new download.',404);
     downloads.delete(action);
+    if(item.export){
+      logs.current().requestId=item.requestId;
+      res.setHeader('X-Request-Id',item.requestId);
+      const progress=exportsInProgress.get(action)?.progress;
+      if(!progress)fail('Start a new export.',404);
+      progress.status='preparing';
+      try{
+        const options=await transaction(q=>session(q,item,'export-data',item.export,account));
+        return await require('./exports').download(res,item.account,options,progress);
+      }catch(e){
+        progress.status='failed';progress.error??='Start a new export from Settings.';
+        progress.error+=' Reference '+item.requestId.slice(0,8);
+        throw e;
+      }finally{
+        const item=exportsInProgress.get(action);
+        if(item)item.expires=Date.now()+120000;
+      }
+    }
     if(item.ids){
       const owner=await transaction(q=>session(q,item,'log-download',{},diagnostics.authorize));
       return diagnostics.download(res,owner,item.ids);
@@ -123,21 +144,24 @@ async function api(req,res,site){
     for(const name of attempts.slice(0,Math.max(0,attempts.length-keep)))ctx.cookie(name,'',0);
   };
   const isPublic=publicPaths.has(action);
-  const max=action==='copy-part'?1048576:action==='save'?80*1024*1024:isPublic?4096:action==='log-download'?300000:65536;
+  const importing=action==='import-preview'||action==='import-commit';
+  const max=action==='copy-part'?1048576:action==='save'?80*1024*1024:importing?11*1024*1024:isPublic?4096:action==='log-download'?300000:65536;
   const size=Number(req.headers['content-length']);
   if(!Number.isInteger(size)||size<=0||size>max)fail('Request too large.',413);
   if(isPublic)await limit('auth-ip:'+(site===sites.remote||site.automatic?tunnelSource:source)(req),100,600);
   if(action==='copy-part')await limit('upload:'+ctx.sid,3000,60);
   if(action.startsWith('log-'))await limit('diagnostics:'+ctx.sid,60,60);
   if(action==='copy-download')await limit('download:'+ctx.sid,60,60);
-  if(action==='save'){
+  if(action==='export-data')await limit('export:'+ctx.sid,20,600);
+  if(action==='import-template')await limit('template:'+ctx.sid,60,600);
+  if(action==='save'||importing){
     if(!ctx.account||!(await pool.query('SELECT 1 FROM sessions WHERE token=$1 AND user_id::text=$2 AND NOT locked',[ctx.sid,ctx.account])).rowCount)fail('Session expired.',401);
     await limit('save:'+ctx.sid,120,60);
     if(savingBytes+size>96*1024*1024)fail('Uploads are busy. Please retry shortly.',503);
     savingBytes+=size;
   }
   try{return await processBody(req,res,action,isPublic,ctx,cookies);}
-  finally{if(action==='save')savingBytes-=size;}
+  finally{if(action==='save'||importing)savingBytes-=size;}
 }
 async function processBody(req,res,action,isPublic,ctx,cookies){
   let b;
@@ -153,6 +177,14 @@ async function processBody(req,res,action,isPublic,ctx,cookies){
   const controller=new AbortController();
   res.once('close',()=>controller.abort());
   if(res.destroyed)fail('Request cancelled.',408);
+  if(action==='export-status'){
+    await limit('export-status:'+ctx.sid,150,60);
+    if((await heartbeat(ctx,'poll')).locked)fail('Unlock Centlet to check export progress.',423);
+    const item=exportsInProgress.get(b.path);
+    if(!item||item.sid!==ctx.sid||item.account!==ctx.account)fail('Export status unavailable.',404);
+    if(item.progress.status==='waiting'&&!downloads.has(b.path))fail('Download expired. Start a new export.',410);
+    return send(res,200,item.progress);
+  }
   if(action.startsWith('log-')){
     const owner=await transaction(q=>session(q,ctx,action,b,diagnostics.authorize));
     const result=await diagnostics.action(owner,action,b);
@@ -166,6 +198,14 @@ async function processBody(req,res,action,isPublic,ctx,cookies){
     if(res.destroyed)fail('Request cancelled.',408);
     return transaction(q=>isPublic?publicAuth(q,ctx,action,b):session(q,ctx,action,b,account));
   },controller.signal);
+  if(action==='export-data'){
+    if(downloads.size>=4096||exportsInProgress.size>=1024)fail('Downloads busy. Try again shortly.',503);
+    const path='zip/'+random();
+    const auth={sid:ctx.sid,account:ctx.account};
+    downloads.set(path,{...auth,export:data,requestId:logs.current().requestId,expires:Date.now()+60000});
+    exportsInProgress.set(path,{...auth,expires:Date.now()+3600000,progress:{status:'waiting',rows:0,files:0}});
+    return send(res,200,{path});
+  }
   if(action==='copy-download'){
     if(downloads.size>=4096)fail('Downloads busy. Try again shortly.',503);
     const path='zip/'+random();
@@ -192,10 +232,9 @@ const server=http.createServer({requestTimeout:60000,headersTimeout:12000,
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
   const pathname=req.url.split('?',1)[0];
-  const frames=pathname==='/preview.html'?"frame-src blob:; ":"";
-  res.setHeader('Content-Security-Policy',frames+"default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
   try{
-    if(req.url==='/health'){await pool.query('SELECT 1 FROM users LIMIT 0');return send(res,200,{ok:true});}
+    if(req.url==='/health'){await pool.query('SELECT 1 FROM users LIMIT 0');await require('./storage').guard();return send(res,200,{ok:true});}
     const {primary}=sites;
     if(primary.local&&req.headers.host==='127.0.0.1:'+primary.url.port&&req.method==='GET'&&pathname==='/'&&
        !req.headers['cf-ray']&&!req.headers['x-forwarded-proto']){

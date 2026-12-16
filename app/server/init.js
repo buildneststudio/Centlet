@@ -48,6 +48,7 @@ if(require.main===module){
     if(process.argv[2]!=='--keys-only')require('./migrate').migrate(root,()=>initialize(root,true)).catch(err=>{
       process.send?.({migrationCode:err.code});
       const reason={
+        STORAGE_MISMATCH:'The mounted storage folder does not match this database. Restore the original CENTLET_STORAGE folder including its centlet.storage-id files. Do not create new markers.',
         RESTORE_ORIGINAL_MASTER_KEY:'Restore the original private folder for this database.',
         UNSAFE_DATABASE:'Choose an empty dedicated database or restore a Centlet backup.',
         UNSAFE_ROLE:'Use a dedicated database owner without administrative rights or role memberships.',

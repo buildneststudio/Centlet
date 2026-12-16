@@ -161,7 +161,7 @@ window.CentletReceipts = (() => {
       error('');
       const file=files[Number(b.dataset.view ?? b.dataset.get)];
       try {
-        if('view' in b.dataset)return preview(files,Number(b.dataset.view),icon);
+        if('view' in b.dataset)return preview(files,Number(b.dataset.view));
         const url=URL.createObjectURL(await blob(file));
         const a=document.createElement('a');
         a.href=url;
@@ -173,11 +173,9 @@ window.CentletReceipts = (() => {
     draw();
     return files;
   }
-  function preview(files,index,icon){
-    window.CentletViewer({icon,index,count:files.length,load:async i=>{
-      const file=files[i];
-      return {name:downloadName(file),source:await blob(file)};
-    }});
+  function preview(files,index){
+    const names=files.map(downloadName);
+    return window.CentletViewer({index,names,load:async ({index:i})=>({name:names[i],source:await blob(files[i])})});
   }
   return {field,summary,bind,commit,restore,validAttachments,preview};
 })();

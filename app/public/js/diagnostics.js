@@ -2,13 +2,36 @@
 (()=>{
   const c=window.CentletCloud,{api,esc}=c;
   const labels={request:'Requests',application:'Application',system:'System',error:'Errors',security:'Security',
-    authentication:'Authentication',database:'Database',backups:'Backups',notifications:'Notifications',
+    authentication:'Authentication',database:'Database',backups:'Backups',transfers:'Import & export',notifications:'Notifications',
     email:'Email',telegram:'Telegram',scheduler:'Scheduled tasks',integrations:'Integrations',attachments:'Attachments'};
-  const bytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
+  const bytes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
   const total=list=>list.reduce((sum,f)=>sum+f.bytes,0);
   const plural=n=>n+' file'+(n===1?'':'s');
   const check=(type,key,name)=>`<label class="log-check"><input type="checkbox" data-${type}="${key}" aria-label="Select ${esc(name)}"></label>`;
   const modified=new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'UTC'});
+  const readable=s=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
+  const titles={import_result:'Import',export_result:'Export',restore_result:'Backup',backup_stage:'Backup',
+    'export-data':'Export requested','import-template':'Template download','copy-new':'Backup requested'};
+  function eventRow(row){
+    const {event,action,level,phase,time,outcome,status,requestId,code,reason,durationMs}=row;
+    const name=event==='request'&&action?readable(action):titles[event]||readable(event);
+    const heading=[name,phase&&readable(phase),row.kind&&readable(row.kind),row.format?.toUpperCase()].filter(Boolean);
+    const meta=[outcome==='ok'?'Success':outcome&&readable(outcome),status&&'HTTP '+status,
+      code||reason,durationMs!=null&&durationMs.toLocaleString()+' ms'];
+    for(const key of ['records','files','skipped'])if(row[key]!=null)
+      meta.push(row[key].toLocaleString()+' '+(row[key]===1&&key!=='skipped'?key.slice(0,-1):key));
+    if(row.bytes)meta.push(bytes(row.bytes));
+    if(requestId)meta.push('Ref '+requestId.slice(0,8));
+    return `<details class="log-event">
+      <summary>
+        <span class="log-time">${esc(time.slice(11,19))}</span>
+        <strong>${esc(heading.join(' · '))}</strong>
+        <span class="log-level ${esc(level)}">${esc(level==='warn'?'Warning':readable(level))}</span>
+        <span class="log-detail">${esc(meta.filter(Boolean).join(' · ')||row.service)}</span>
+      </summary>
+      <pre dir="ltr">${esc(JSON.stringify(row,null,2))}</pre>
+    </details>`;
+  }
   c.showLogs=(dialog,icon)=>{
     const range=(id,title)=>`<div><label class="field-label" for="log-${id}">${title}</label><input type="date" id="log-${id}"></div>`;
     dialog('Account logs',`<div class="log-manager">
@@ -49,6 +72,15 @@
       <div data-preview hidden>
         <div class="log-bar"><button class="text-link" data-back>${icon('left')}Files</button><strong data-name></strong></div>
         <div class="settings-row-note" data-meta></div>
+        <form class="log-filters" data-find-events>
+          <div class="search-wrap">${icon('search')}
+            <input id="log-event-query" type="search" aria-label="Find an event or reference in this file" placeholder="Event or reference" maxlength="80"></div>
+          <button class="btn btn-small" type="submit">Find</button>
+        </form>
+        <div class="log-bar log-info">
+          <label class="log-check-issues"><span class="log-check"><input type="checkbox" data-issues></span>Warnings &amp; errors</label>
+          <span data-matches role="status"></span>
+        </div>
         <div class="log-lines" tabindex="0"></div>
         <div class="log-bar"><button class="text-link" data-prev>Previous</button>
           <span data-page></span><button class="text-link" data-next>Next</button></div>
@@ -173,27 +205,40 @@
       }else if(folder){
         if(opened.has(folder))opened.delete(folder);else opened.add(folder);
         render();find('[data-folder="'+folder+'"]').focus({preventScroll:true});
-      }else if(read){current=files.find(f=>f.id===read);preview(0);}
+      }else if(read){
+        current=files.find(f=>f.id===read);
+        find('[data-find-events]').reset();
+        find('[data-issues]').checked=false;
+        preview(0);
+      }
     };
+    find('[data-find-events]').onsubmit=e=>{e.preventDefault();preview(0);};
+    find('[data-issues]').onchange=()=>preview(0);
+    find('#log-event-query').oninput=e=>{if(!e.target.value)preview(0);};
     async function preview(start){
       const token=++serial;
+      const initialView=find('[data-preview]').hidden;
+      find('[data-matches]').textContent='Checking…';
       error.textContent='';
       find('[data-prev]').disabled=find('[data-next]').disabled=true;
       try{
-        const {lines,count}=await api('log-preview',{id:current.id,offset:start});
+        const {lines,count}=await api('log-preview',{id:current.id,offset:start,newest:true,
+          query:find('#log-event-query').value.trim(),issues:find('[data-issues]').checked});
         if(token!==serial||!root.isConnected)return;
         offset=start;
         find('[data-browser]').hidden=true;find('[data-preview]').hidden=false;
         find('[data-name]').textContent=current.name;
-        find('[data-meta]').textContent='Modified '+modified.format(current.modified)+' UTC · '+bytes(current.bytes);
+        find('[data-meta]').textContent=current.date+' UTC · '+bytes(current.bytes)+' · Newest first';
+        find('[data-matches]').textContent=count.toLocaleString()+(count===1?' event':' events');
         const body=find('.log-lines');
-        body.textContent=lines.map(line=>JSON.stringify(line,null,2)).join('\n\n');
+        body.innerHTML=lines.map(eventRow).join('')||'<div class="empty">No matching events in this file.</div>';
         body.scrollTop=0;
-        find('[data-page]').textContent=(start+1)+'–'+(start+lines.length)+' of '+count;
+        find('[data-page]').textContent=count?(start+1)+'–'+(start+lines.length)+' of '+count:'';
         find('[data-prev]').disabled=!start;find('[data-next]').disabled=start+lines.length>=count;
-        find('[data-back]').focus({preventScroll:true});
+        if(initialView)find('[data-back]').focus({preventScroll:true});
       }catch(e){
         if(token!==serial)return;
+        find('[data-matches]').textContent='';
         error.textContent=e.message;
         find('[data-prev]').disabled=!offset;
         find('[data-next]').disabled=offset+50>=current.count;

@@ -3,10 +3,6 @@
 .privacy-screen h1,.privacy-screen p{margin:0}
 .privacy-screen .btn{padding:12px 22px;text-decoration:none}
 .reconnect{position:fixed;inset:0;z-index:10000;visibility:visible;background:var(--surface)}
-.preview{display:grid;grid-template-rows:auto 1fr;gap:12px;height:100dvh;padding:16px}
-.preview header{display:flex;align-items:center;justify-content:space-between}
-.preview a{text-decoration:none}
-.preview img,.preview iframe{display:block;min-height:0;max-height:calc(100dvh - 90px);height:100%;width:100%;object-fit:contain;border:0}
 #access{display:grid;min-height:100svh;place-items:center;padding:max(env(safe-area-inset-top),28px) 16px max(env(safe-area-inset-bottom),32px)}
 .gate{width:min(100%,444px);min-width:0;display:grid;gap:28px;justify-items:center}
 .gate .brand{width:162px}
@@ -105,6 +101,20 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .reminders .setting-icon,.reminders .setting-icon>div {min-width:0;overflow-wrap:anywhere}
 .reminders .setting-icon svg,.reminders .channel-controls {flex-shrink:0}
 .copy-actions,.copy-buttons {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 12px}
+.transfer-actions,.transfer-picker {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.transfer-actions .btn {flex:auto}
+.transfer-templates {display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.transfer-templates [data-csv] {padding-inline:8px}
+.transfer-picker .settings-row-note {flex:1 1 130px;overflow-wrap:anywhere}
+.transfer-form .settings-row-note {line-height:1.5;margin:0}
+.transfer-form [data-transfer-status]:empty {display:none}
+.transfer-form .settings-row {padding:0;border:0}
+.transfer-guide,.transfer-form [data-sample] {border-radius:16px;background:var(--blue-soft);padding:14px 16px;font-size:14px}
+.transfer-form .settings-row-note:not(:first-child) {margin-top:5px}
+.transfer-guide .text-link {display:inline-flex;gap:6px;align-items:center;font-size:14px;font-weight:600}
+.transfer-entry {display:flex;align-items:baseline;gap:14px;justify-content:space-between;font-variant-numeric:tabular-nums;border-top:1px solid var(--border);padding-top:8px;margin-top:8px}
+.transfer-entry span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.transfer-entry strong {flex:none}
 .copies .segmented {display:flex;width:100%;margin:0 0 6px}
 .copies .segmented button {flex:1;padding:7px 9px;font-size:14px}
 .copies .settings-row,.copies .copy-heading {align-items:center}
@@ -113,6 +123,15 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .copy-list {max-height:min(35dvh,310px);overflow:auto;overscroll-behavior:contain}
 .copy-list article {display:flex;align-items:center;gap:8px;padding:10px 3px 10px 0;border-top:1px solid var(--border)}
 .copy-info {flex:1;min-width:0}
+.copy-progress {width:100%;margin:10px 0 4px;font-size:14px;font-variant-numeric:tabular-nums}
+.copy-progress > div:first-child {display:flex;justify-content:space-between;gap:8px}
+.copy-progress span {color:var(--blue);font-weight:650}
+.copy-progress progress {display:block;width:100%;height:7px;appearance:none;border:0;background:var(--blue-soft);border-radius:7px;overflow:hidden;margin:8px 0;accent-color:var(--blue)}
+.copy-progress progress::-webkit-progress-bar {background:var(--blue-soft)}
+.copy-progress progress::-webkit-progress-value {background:var(--blue);border-radius:7px}
+.copy-progress progress::-moz-progress-bar {background:var(--blue);border-radius:7px}
+.copy-progress progress:indeterminate {background:var(--blue-soft)}
+[data-copy-summary]:not(:empty) {margin-block:12px}
 .copy-info .copy-heading {justify-content:flex-start;flex-wrap:wrap;gap:4px 8px}
 .copy-info .copy-heading span {padding:3px 7px}
 .copy-info .settings-row-note {margin-top:2px}
@@ -131,7 +150,12 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .copy-buttons .icon,.copy-actions .icon {width:16px;height:16px}
 .copies .copy-options {display:grid;gap:9px;margin:3px 0 14px}
 .copy-options .settings-row {padding:10px 0 0}
-.copies .field {display:block;margin:0;border:none;padding:0;background:none;min-width:0}
+.copies .field,.transfer-form .field {display:block;margin:0;border:none;padding:0;background:none;min-width:0}
+.transfer-form .settings-row-note {font-size:13px}
+.transfer-picker .btn {gap:6px;min-height:44px;border-radius:14px}
+.transfer-form .text-link {min-height:32px}
+.transfer-form .form-actions button {min-height:44px}
+.copy-buttons .btn {flex:1 0 auto;border-radius:14px}
 .copies .btn-primary[data-copy=save] {width:100%;margin-bottom:8px}
 .copies .copy-status:not(:empty) {margin-top:12px;color:var(--blue);font-size:14px;font-weight:550;overflow-wrap:anywhere}
 .copies [inert],.copies button:disabled:not([data-save-phase]) {opacity:.6}
@@ -143,7 +167,7 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
   .copy-info .copy-heading {display:contents}
   .copy-info .copy-heading strong {flex-basis:100%;letter-spacing:-.015em;text-wrap:balance}
   .copy-info .copy-heading span {padding:2px 5px}
-  .copy-info .settings-row-note {flex:1;margin:0}
+  .copy-info .settings-row-note {flex-basis:100%;margin:0;text-wrap:pretty}
   .copy-tools {gap:0}
   .copy-buttons {gap:5px}
   .copy-heading strong {font-size:13px}
@@ -174,7 +198,7 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .log-info,.log-foot {color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .log-filters {gap:8px;margin:9px 0 12px}
 .log-filters .search-wrap {min-width:0;max-width:none}
-.log-manager input#log-query {border-radius:12px;font-size:14px;min-height:42px;padding-left:39px}
+.log-manager input:is(#log-query,#log-event-query) {border-radius:12px;font-size:14px;min-height:42px;padding-left:39px}
 .log-filters [data-dates] {min-height:42px;gap:6px;padding-inline:12px;border-radius:12px}
 .log-filters [data-dates].active {background:var(--blue-soft);color:var(--blue)}
 .log-filters [data-dates] .icon:last-child {width:14px;transition:transform .16s}
@@ -247,13 +271,27 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .log-foot {margin:14px 0 9px}
 .log-foot .btn {font-size:14px;min-height:42px;gap:6px;padding-inline:14px}
 .log-bar [data-name] {overflow-wrap:anywhere}
-.log-lines {white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 ui-monospace,Consolas,monospace;padding:15px;margin:10px 0;height:min(55dvh,550px);user-select:text}
+.log-lines {overflow-wrap:anywhere;font-size:14px;margin:10px 0;height:min(45dvh,500px);user-select:text}
+.log-check-issues {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:30px}
+.log-event+.log-event {border-top:1px solid var(--border)}
+.log-event summary {list-style:none;cursor:pointer;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px 12px;padding:13px;outline-offset:-3px}
+.log-event summary::-webkit-details-marker {display:none}
+.log-event summary:hover,.log-event[open] {background:var(--soft)}
+.log-event .log-time,.log-detail {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.log-detail {grid-column:2/-1;line-height:1.45}
+.log-level {font-size:12px;color:var(--muted);font-weight:600}
+.log-level:is(.error,.fatal) {color:var(--outgoing)}
+.log-level.warn {color:var(--text);text-decoration:underline #e69c18 2px;text-underline-offset:4px}
+.log-event pre {margin:0;padding:0 13px 15px;white-space:pre-wrap;font:12px/1.5 ui-monospace,Consolas,monospace}
+.log-lines .empty {padding:24px 12px;text-align:center}
 @media(max-width:600px){
   .log-tree {--pad:5px;--slot:24px;--line:39px}
   .log-tools,.log-manager .text-link,.log-folder button {font-size:13px}
   .log-tools .text-link {padding-inline:4px}
   .log-manager .date-trigger {font-size:13px;padding-inline:8px}
-  .log-manager input#log-query {font-size:16px}
+  .log-manager input:is(#log-query,#log-event-query) {font-size:16px}
+  .log-event summary {gap:5px 8px;padding:12px 9px}
+  .log-detail {grid-column:1/-1}
   .log-filters [data-dates] {padding-inline:9px}
   .log-file button {gap:4px;font-size:12px}
   .log-file time {display:none}

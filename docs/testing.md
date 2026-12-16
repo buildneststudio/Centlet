@@ -59,6 +59,30 @@ For the optional browser suite, install Microsoft Edge and make Playwright avail
 
 When finished, remove only the disposable project with `docker compose -p centlet-check down --volumes`. Delete only its generated `%USERPROFILE%\.centlet\centlet-check` folder and close the PowerShell window to discard temporary settings.
 
+## Storage and transfer checks
+
+Run this PowerShell example from the repository. Use a disposable project with synthetic data. The test intentionally moves a test marker and a test receipt temporarily, so run it only on this isolated stack. The stack has its own database, keys and storage and publishes no ports.
+
+```powershell
+$qa = @('compose','-p','centlet-transfer-check','--env-file','.env.example','-f','compose.yaml','-f','app/compose.build.yaml','-f','tests/load/compose.yaml')
+docker @qa up --build -d --wait
+Get-Content -Raw -Encoding UTF8 tests/integration/transfers.cjs | docker @qa exec -T -e QA_TRANSFERS=large web node -
+```
+
+Omit `-e QA_TRANSFERS=large` for a short run. The large run covers 120,000 transactions across 10 years, 120 plans and debts, 120 warranties and 385 attachments. One expense holds five 10 MiB PDFs. The checks compare exported bytes, verify one-use account-bound downloads, restore into a separate test account, reject incomplete backups and repeat a 10,000-row import. When finished, remove only the disposable stack with `docker @qa down --volumes`.
+
+The short run also checks all five Excel templates, the unchanged sample safeguard, a 10,000-row Excel preview, a confirmed import, and direct and ZIP workbook exports.
+
+### Full backup volume test
+
+Use a fresh, isolated transfer stack as above. Allow at least 45 GiB of free disk space. The full run generates one million synthetic transactions, one category and 1,024 distinct encrypted 10 MiB PDFs. It checks progress, rejects a duplicate request, signs out and back in, verifies the ZIP, restores the ledger and compares every file against its original SHA-256. Use `smoke` in place of `10GiB` to run with 1,000 transactions and five PDFs. No existing account or external database is required.
+
+```powershell
+Get-Content -Raw -Encoding UTF8 tests/load/backup-volume.cjs | docker @qa exec -T --user node -e QA_BACKUP_VOLUME=10GiB web node -
+```
+
+This test measures backup and restore on the server. It does not measure browser performance with a million rows. Remove the disposable stack after verification.
+
 ## Optional capacity test
 
 Use a fresh terminal and a Docker Compose version that supports `!override` and `!reset`. This resource-intensive run creates its own database and keys and publishes no ports. The tests generate synthetic users and records. Run it on a machine with spare capacity.

@@ -281,7 +281,7 @@ window.createWarranties=({state,icon,esc,category,formatDate,number,money,band,l
         dialog.querySelector('.dialog-head h2').textContent=editing?title:'Warranty';
         (editing?form.querySelector('.select-trigger'):log)?.focus({preventScroll:true});
       }
-      dialog.querySelectorAll('[data-receipt]').forEach(b=>b.onclick=()=>receipts.preview(files,Number(b.dataset.receipt),icon));
+      dialog.querySelectorAll('[data-receipt]').forEach(b=>b.onclick=()=>receipts.preview(files,Number(b.dataset.receipt)));
       dialog.querySelector('[data-edit-expense]').onclick=()=>{
         if(document.querySelector('dialog[open] .insights'))window.CentletMotion.dismiss(dialog,()=>edit(id));
         else edit(id);
