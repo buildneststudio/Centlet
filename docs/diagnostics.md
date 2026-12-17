@@ -3,8 +3,8 @@
 ## Share a problem with support
 
 1. Note the time, time zone, what you tried and what you expected. Wait a moment after reproducing the problem for buffered events to reach disk.
-2. Sign in, unlock the app and open **Settings → Logs → Browse logs**. Refresh to get the latest file list. Only categories with events attributed to this account appear.
-3. Search by file name or set the inclusive UTC date range. Open a file to see the newest events first, 50 at a time. Use **Find** to search the full selected file for an event, code or request reference. **Warnings & errors** narrows the results. Expand an event for the full request ID and technical fields. **Files** returns to your selection.
+2. Sign in, unlock the app and open **Settings → Logs → View logs**. Refresh to get the latest file list. Only categories with events attributed to this account appear.
+3. Search by file name or set the inclusive UTC date range. Open a file to see the newest events first, 50 at a time. The view stays anchored while new requests arrive. Reopen the file to include newer events. Use **Find** to search the selected snapshot for an event, code or request reference. **Warnings & errors** narrows the results. Expand an event for the full request ID and technical fields. **Files** returns to your selection.
 4. Tick individual files, a whole folder or **Select all** for the current results. A dash means partial selection. Changing a filter clears the selection. Times and sizes reflect your account's events. Sizes describe readable content before compression. Active files can grow before download.
 5. Choose **Download selected**. Extract the `centlet-logs-YYYY-MM-DD_HHMMSS.tar.gz` file locally and inspect the contents. A file previously compressed on the server appears as a regular `.log` inside the compressed archive.
 6. Send only the files needed for the issue, through a private support channel you trust. Even technical timestamps and operation names can reveal patterns of use. The archive is unencrypted. Keep it private and delete it when no longer needed. Never send your storage directory, database dump, private keys, environment file or receipts.
@@ -32,7 +32,7 @@ Centlet creates directories at startup, then creates daily JSON Lines files as e
 | `notifications/telegram/` | `telegram` | Connection changes and reminder delivery |
 | `scheduler/` | `scheduler` | Maintenance, job scheduling and paused delivery |
 | `integrations/` | `integrations` | External delivery failures |
-| `attachments/` | `attachments` | Upload, unlink, unavailable files and cleanup |
+| `attachments/` | `attachments` | Queue wait, upload time, committed files, verification, unavailable files and cleanup |
 
 A daily stream starts with a name such as `request_2026-12-13.log`. Size rotation adds `_1`, `_2` and so on. Gzip adds `.gz`. A private `.log.idx` sidecar holds pseudonymous account tags, offsets, lengths and timestamps. Keep indexes with their files. A missing index is rebuilt at startup. Previous `centlet-YYYY-MM-DD-web.jsonl` and worker files remain host-only and follow the age and space limits. They have no account association. Unrelated files are outside the policy.
 
@@ -40,7 +40,11 @@ The operator can correlate events across host files using a request ID. `scope` 
 
 ## Investigate a backup
 
-Find the reference from **Manage backups** in the Backups file for the relevant UTC date. Match the full request ID across related events. The last stage indicates whether Centlet was reading records, checking files or verifying the ZIP. Check available disk space for `SPACE`, mount permissions for `PERMISSION` and the original uploads folder for `ATTACHMENT`. For `STORAGE_MISMATCH`, follow the [storage guide](self-hosting.md#storage-folder). Keep the original storage folder and keys intact.
+Find the reference from **Backup manager → Backup list** in the Backups file for the relevant UTC date. Match the full request ID across related events. The last stage indicates whether Centlet was reading records, checking files or verifying the ZIP. Check available disk space for `SPACE`, mount permissions for `PERMISSION` and the original uploads folder for `ATTACHMENT`. For `STORAGE_MISMATCH`, follow the [storage guide](self-hosting.md#storage-folder). Keep the original storage folder and keys intact.
+
+For slow saves, compare `upload_wait` (waiting for buffer space), `upload_received` (reading the body) and the total request duration. Only `attachment_upload` confirms a committed upload. A busy queue returns `UPLOAD_BUSY` and keeps the editor open for retry.
+
+For unavailable files, run **Settings → Backup & restore → Attachment health**. Check `FILE_REFERENCE` for an absent account entry, `FILE_MISSING` for an absent file, `FILE_UNREADABLE` for access errors, `FILE_DAMAGED` for failed integrity or format checks and `FILE_DECRYPT` for an encryption mismatch. Repeated reads of one file can create several log entries. A check cannot reconstruct lost originals.
 
 If a restore loses its connection, check for a successful `restore_result` and reload your account before retrying. A cancelled HTTP request can coexist with a committed restore. A log helps identify the outcome. Recovery still requires a valid backup.
 
@@ -61,7 +65,7 @@ Copy the desired lines from [the example environment](../.env.example) into `.en
 
 To temporarily increase detail, the operator can verify a trusted account and set its exact UUID in `CENTLET_LOG_ADMIN_ID`. For example, an operator can look up the UUID locally in PostgreSQL using `SELECT id FROM users WHERE email = 'owner@example.org' AND ready;`. Keep that lookup private. No account receives this permission automatically.
 
-The designated account opens **Settings → Logs → Browse logs → Temporary DEBUG**, chooses 15 minutes, 30 minutes, 1 hour or 24 hours and selects **Apply**. The change affects all processes in this installation. Select **Off** and apply to end early. Expiration or a restart restores the configured threshold. Refresh for current status. A permanent `CENTLET_LOG_LEVEL=debug` also applies after expiration. Leave the baseline at INFO for routine use.
+The designated account opens **Settings → Logs → View logs → Temporary DEBUG**, chooses 15 minutes, 30 minutes, 1 hour or 24 hours and selects **Apply**. The change affects all processes in this installation. Select **Off** and apply to end early. Expiration or a restart restores the configured threshold. Refresh for current status. A permanent `CENTLET_LOG_LEVEL=debug` also applies after expiration. Leave the baseline at INFO for routine use.
 
 ## Retention and recovery
 

@@ -187,10 +187,8 @@ async function configurePin(q,ctx,b){
 }
 const alive="created>now()-interval '7 days' AND touched>now()-interval '12 hours'";
 const locked="(pin IS NOT NULL AND (locked OR active+minutes*interval '1 minute'<=now()))";
-// Browsers check revocation frequently. A heartbeat needs just one statement,
-// with the same account, lifetime and PIN rules. Polls never extend a session.
-async function heartbeat(ctx,action){
-  const fields=`CASE WHEN pin IS NULL THEN 0 ELSE minutes END AS minutes, ${locked} AS is_locked`;
+const fields=`CASE WHEN pin IS NULL THEN 0 ELSE minutes END AS minutes, ${locked} AS is_locked`;
+async function oneCheck(ctx,action){
   const sql=action==='active'
     ?`UPDATE sessions SET active=now(),touched=now() WHERE token=$1 AND user_id::text=$2 AND ${alive} AND NOT ${locked} RETURNING ${fields}`
     :`SELECT ${fields} FROM sessions WHERE token=$1 AND user_id::text=$2 AND ${alive}`;
@@ -198,16 +196,60 @@ async function heartbeat(ctx,action){
   // the current session row, including revocation, PIN and expiry.
   const {rows:[s]}=await pool.query({name:action==='active'?'session-active':'session-poll',
     text:sql,values:[ctx.sid,ctx.account]});
-  if(!s&&action==='active'){
-    const current=await heartbeat(ctx,'poll');
-    if(current.locked)fail('Centlet is locked.',423);
-    return current;
+  return s;
+}
+// Share a database round trip during bursts, never a cached authorization.
+// A busy row falls back to an individual update rather than holding up other users.
+function checks(action){
+  const updating=action==='active';
+  const match=`FROM sessions JOIN unnest($1::text[],$2::text[]) AS wanted(sid,owner_id)
+    ON token=sid AND user_id::text=owner_id WHERE ${alive}`;
+  const text=updating
+    ?`WITH available AS (SELECT token AS key ${match} AND NOT ${locked} FOR UPDATE OF sessions SKIP LOCKED)
+      UPDATE sessions SET active=now(),touched=now() FROM available WHERE token=key
+      RETURNING token,user_id,${fields}`
+    :`SELECT token,user_id,${fields} ${match}`;
+  let queue=[],timer,last=0;
+  async function flush(){
+    clearTimeout(timer);
+    const batch=queue;
+    queue=[];
+    try{
+      const values=[batch.map(i=>i.ctx.sid),batch.map(i=>i.ctx.account)];
+      const {rows}=await pool.query({name:'sessions-'+action,text,values});
+      const byKey=new Map(rows.map(row=>[row.token+':'+row.user_id,row]));
+      for(const {ctx,resolve} of batch){
+        const row=byKey.get(ctx.sid+':'+ctx.account);
+        resolve(!row&&updating?oneCheck(ctx,action):row);
+      }
+    }catch(error){
+      for(const item of batch)item.reject(error);
+    }
   }
+  return ctx=>{
+    const now=Date.now(),idle=!queue.length&&now-last>10;
+    last=now;
+    if(idle)return oneCheck(ctx,action);
+    return new Promise((resolve,reject)=>{
+      queue.push({ctx,resolve,reject});
+      if(queue.length===1)timer=setTimeout(flush,5);
+      if(queue.length===64)flush();
+    });
+  };
+}
+const pollSession=checks('poll'),touchSession=checks('active');
+async function heartbeat(ctx,action){
+  if(!ctx.account||!ctx.sid)fail('Please sign in again.',401);
+  const updating=action==='active';
+  let s=await (updating?touchSession:pollSession)(ctx);
+  if(!s&&updating)s=await oneCheck(ctx,'poll');
   if(!s)fail('Please sign in again.',401);
+  if(s.is_locked&&updating)fail('Centlet is locked.',423);
   return s.is_locked?{locked:true,id:ctx.account}:{minutes:s.minutes};
 }
 async function session(q,ctx,action,b,handle){
-  const [s]=await q(`SELECT *, ${locked} AS is_locked
+  const [s]=await q(`SELECT *, ${locked} AS is_locked,
+    (SELECT maintenance FROM users WHERE id=sessions.user_id) AS maintenance
     FROM sessions WHERE token=$1 AND ${alive} FOR UPDATE`,[ctx.sid]);
   if(!s&&action==='state')return {guest:true};
   if(!s)fail('Please sign in again.',401);
@@ -240,6 +282,14 @@ async function session(q,ctx,action,b,handle){
     if(!s.pin)fail('Set a PIN first.');
     await q('UPDATE sessions SET locked=true WHERE token=$1',[ctx.sid]);
     return {locked:true};
+  }
+  if(action==='copy-progress'){
+    await scope(q,s.user_id);
+    return require('./maintenance').status(q,s.user_id);
+  }
+  if(s.maintenance==='restore'){
+    if(action==='state')return {id:s.user_id,ready:true,restoring:true};
+    fail('Your backup is being restored. Reload after it finishes.',409);
   }
   if(!['state','poll'].includes(action))await q('UPDATE sessions SET active=now(),touched=now() WHERE token=$1',[ctx.sid]);
   if(['poll','active'].includes(action))return {minutes:s.pin?s.minutes:0};

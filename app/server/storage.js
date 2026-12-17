@@ -40,7 +40,7 @@ async function guard(area){
     if(!expected)expected=(await require('./db').pool.query('SELECT id FROM centlet_storage')).rows[0].id;
     const paths=area===undefined?areas:area==='temp'?['']:['',area];
     if(!uuid(expected)||(await Promise.all(paths.map(readId))).some(id=>id!==expected))throw Error();
-  }catch{fail('Storage changed or is unavailable. Restore the original storage folder and retry.',503);}
+  }catch{throw Object.assign(Error('Storage is unavailable. Ask the server owner to check the original storage folder.'),{status:503,code:'STORAGE_MISMATCH'});}
 }
 async function exists(path){
   try{return (await fs.lstat(path)).isFile();}

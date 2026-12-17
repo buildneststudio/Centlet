@@ -315,7 +315,8 @@ function createStore({root,days,compression,compressionDays,maxFile,maxTotal,now
           }else result.push(info);
         }finally{if(!keep)f.pins--;}
       }
-      if(ids)check(result.length===ids.size);
+      if(ids&&result.length!==ids.size)
+        throw Object.assign(Error('Log selection unavailable. Refresh the files and try again.'),{status:409});
       return result;
     }catch(e){
       if(ids)for(const entry of result)entry.release();
@@ -323,6 +324,7 @@ function createStore({root,days,compression,compressionDays,maxFile,maxTotal,now
     }
   }
   async function* read(f,needle,scope,limit,size,skip,take){
+    if(!take)return;
     const buf=await index(f);
     const h=await run(f,path=>open(path));
     let offset=0,block,start=-1;

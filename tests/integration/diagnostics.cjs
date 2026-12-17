@@ -64,6 +64,9 @@ test('Centlet account diagnostics and transactional audit',async t=>{
       }
       await pool.query("UPDATE sessions SET pin='qa-disabled',locked=true WHERE user_id=$1",[b.id]);
       await br('log-list',{},423);
+      await br('file-previews',{keys:[]},423);
+      await br('attachment-check',{},423);
+      await br('copy-progress',{},423);
       await pool.query('UPDATE sessions SET pin=NULL,locked=false WHERE user_id=$1',[b.id]);
     });
     await t.test('Committed save and failed edit, runtime has no direct audit privileges',async()=>{
@@ -109,6 +112,18 @@ test('Centlet account diagnostics and transactional audit',async t=>{
       assert.equal((await find(foreign.trace)).count,0);
       assert.equal((await find('backup',50)).lines.length,11);
       assert.equal((await find('save',0,true)).lines[0].status,409);
+      const first=await find('');
+      const filtered=await find('backup');
+      await ar('backup');
+      await wait(1600);
+      for(const [page,query] of [[first,''],[filtered,'backup']]){
+        const next=await ar('log-preview',{id:requestLog.id,newest:true,query,offset:50,snapshot:page.snapshot});
+        assert.equal(next.count,page.count);
+        const seen=new Set(page.lines.map(r=>r.requestId));
+        assert.ok(next.lines.length&&!next.lines.some(r=>seen.has(r.requestId)));
+        assert.ok((await find(query)).count>page.count);
+      }
+      await ar('log-preview',{id:requestLog.id,offset:0,snapshot:-1},409);
       assert.ok(!JSON.stringify(pages).includes('scope'));
       if(process.env.CENTLET_LOG_ADMIN_ID){
         const details=await ar('log-preview',{id:one.files.find(f=>f.category==='application').id,offset:0});
@@ -140,6 +155,7 @@ test('Centlet account diagnostics and transactional audit',async t=>{
       if(one.debug)await ar('log-debug',{minutes:0});
       await ar('logout');
       await ar(ticket.path,{},401);await ar('log-list',{},401);
+      await ar('copy-progress',{},401);await ar('file-previews',{keys:[]},401);
     });
   }finally{
     for(const args of fixtures)await pool.query('DELETE FROM users WHERE id=$1 AND email=$2',args);

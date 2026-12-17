@@ -91,7 +91,7 @@
     const find=s=>root.querySelector(s),tree=find('#log-branches'),error=find('.form-error');
     const query=find('#log-query'),from=find('#log-from'),to=find('#log-to');
     const opened=new Set(),selected=new Set(),groups=new Map(),limits=new Map();
-    let files=[],visible=[],current,offset=0,serial=0,initial=true,exporting=false,beforeFilter;
+    let files=[],visible=[],current,snapshot,offset=0,serial=0,initial=true,exporting=false,beforeFilter;
     function showBranches(on){
       tree.hidden=!on;
       find('[data-root]').setAttribute('aria-expanded',String(on));
@@ -207,6 +207,7 @@
         render();find('[data-folder="'+folder+'"]').focus({preventScroll:true});
       }else if(read){
         current=files.find(f=>f.id===read);
+        snapshot=undefined;
         find('[data-find-events]').reset();
         find('[data-issues]').checked=false;
         preview(0);
@@ -222,10 +223,11 @@
       error.textContent='';
       find('[data-prev]').disabled=find('[data-next]').disabled=true;
       try{
-        const {lines,count}=await api('log-preview',{id:current.id,offset:start,newest:true,
+        const {lines,count,snapshot:anchor}=await api('log-preview',{id:current.id,offset:start,newest:true,snapshot,
           query:find('#log-event-query').value.trim(),issues:find('[data-issues]').checked});
         if(token!==serial||!root.isConnected)return;
         offset=start;
+        snapshot=anchor;
         find('[data-browser]').hidden=true;find('[data-preview]').hidden=false;
         find('[data-name]').textContent=current.name;
         find('[data-meta]').textContent=current.date+' UTC · '+bytes(current.bytes)+' · Newest first';

@@ -8,6 +8,10 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 const tag=(uid,id,ref)=>'object-key:'+uid+':'+id+':'+ref;
 const wrap=(uid,id,ref,key)=>encrypt(tag(uid,id,ref),key);
 const unwrap=(uid,row)=>decrypt(tag(uid,row.id,row.locator),row.wrapped_key);
+// Keep the public error uniform. Only a short allowlisted cause is logged.
+function unavailable(code){
+  throw Object.assign(Error('File not available. Check attachments in Backup & restore.'),{status:404,code});
+}
 const valid=ref=>typeof ref==='string'&&/^\d{4}\/(?:0[1-9]|1[0-2])\/[a-f0-9]{64}$/.test(ref);
 function relative(ref){
   if(!valid(ref))fail('Invalid attachment reference.');
@@ -27,16 +31,19 @@ async function read(uid,ref){
     const file=await lookup(await filename(uid,ref),p=>fs.open(p,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK));
     try{
       const st=await file.stat();
-      if(!st.isFile()||st.size<=28||st.size>10485760+28)throw Error();
+      if(!st.isFile()||st.size<=28||st.size>10485760+28)unavailable('FILE_DAMAGED');
       const data=await file.readFile();
-      if(digest(data)!==ref.slice(-64))throw Error();
+      if(digest(data)!==ref.slice(-64))unavailable('FILE_DAMAGED');
       return data;
     }finally{await file.close();}
-  }catch{fail('File not available. Restore the file in the uploads folder and try again.',404);}
+  }catch(e){
+    if(e.status===404)throw e;
+    unavailable(e.code==='ENOENT'?'FILE_MISSING':'FILE_UNREADABLE');
+  }
 }
 async function load(uid,row){
   const body=await read(uid,row.locator);
-  try{return decrypt('receipt:'+row.id,body,unwrap(uid,row));}catch{fail('File not available.',404);}
+  try{return decrypt('receipt:'+row.id,body,unwrap(uid,row));}catch{unavailable('FILE_DECRYPT');}
 }
 function unlock(id,locator,key,sealed,mime){
   if(digest(sealed)!==locator.slice(-64))throw Error('Invalid encrypted attachment');
@@ -46,7 +53,8 @@ function unlock(id,locator,key,sealed,mime){
 }
 async function verified(uid,row){
   const sealed=await read(uid,row.locator);
-  unlock(row.id,row.locator,unwrap(uid,row),sealed,row.mime);
+  try{unlock(row.id,row.locator,unwrap(uid,row),sealed,row.mime);}
+  catch(e){unavailable(e.status===400?'FILE_DAMAGED':'FILE_DECRYPT');}
   return sealed;
 }
 async function recover(q,uid,id,locator,key,sealed,mime){

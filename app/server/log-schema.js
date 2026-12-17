@@ -1,7 +1,7 @@
 'use strict';
 const version=require('../package.json').version;
 const events={
-  application:['started','stopping','requests','ledger_saved','subscription_renewal','installment_processing','recurring_processing','request_detail'],
+  application:['started','stopping','requests','ledger_saved','subscription_renewal','installment_processing','debt_saved','recurring_processing','request_detail'],
   request:['request'],
   system:['startup_checks','application_update','configuration','slow_request','log_cleanup','logging_recovered'],
   error:['storage_cleanup','unhandled_request','events_dropped','runtime_failure','storage_failure'],
@@ -14,13 +14,15 @@ const events={
   telegram:['telegram','telegram_reminder'],
   scheduler:['maintenance','reminder_check','delivery_worker','delivery_paused','messages','backup_scheduled'],
   integrations:['integration_failure'],
-  attachments:['attachment_upload','attachment_delete','attachment_read','attachment_cleanup']
+  attachments:['attachment_upload','attachment_delete','attachment_read','attachment_cleanup','attachment_check','upload_wait','upload_received']
 };
 const categories=new Map(Object.entries(events).flatMap(([group,names])=>names.map(name=>[name,group])));
-const routes=new Set(['config','state','poll','active','profile','setup','currency','save','file','log-list','log-preview','log-debug',
+const routes=new Set(['config','state','poll','active','profile','setup','currency','save','file','file-previews','cache-preview',
+  'attachment-check','copy-progress','log-list','log-preview','log-debug',
   ...events.security,...events.authentication,...events.backups,...events.transfers,'telegram','messages','reminder-read']);
 const outcomes=new Set(['ok','failed','denied','retry','cancelled','limited','factor_required','signed_in','recovered','signed_out','started','paused']);
 const reasons=new Set(['SPACE','PERMISSION','VERIFY_FAILED','BACKUP_FAILED','ATTACHMENT','ZIP_LIMIT','RECORD_INVALID','INVALID_ARCHIVE',
+  'UPLOAD_BUSY','UPLOAD_CANCELLED','FILE_MISSING','FILE_UNREADABLE','FILE_DAMAGED','FILE_DECRYPT','FILE_REFERENCE',
   'EACCES','EPERM','ENOENT','ENOSPC','EDQUOT','EROFS','EIO','EMFILE','ECONNRESET','ECONNREFUSED',
   'ETIMEDOUT','EAI_AGAIN','ENOTFOUND','EAUTH','EENVELOPE','ESOCKET','ETLS','ECONNECTION','EPIPE','ENETUNREACH',
   '40001','40P01','23505','23503','57014','53300','57P01','08006','53100','42501','28P01','RESTORE_ORIGINAL_MASTER_KEY','STORAGE_MISMATCH']);

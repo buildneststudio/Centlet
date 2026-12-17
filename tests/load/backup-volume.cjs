@@ -59,18 +59,19 @@ async function seed(){
   const payload=Buffer.alloc(bytes,32);
   source.copy(payload,0,0,cut);source.copy(payload,bytes-(source.length-cut),cut);
   // The filler is legal whitespace before startxref. Every receipt has a distinct comment and encryption key.
-  const files=[];
+  const files=[],parts=[];
   for(let i=0;i<attachments;i++){
     const key=randomUUID();
     payload.write('% Synthetic receipt '+String(i).padStart(5,'0')+'\n',cut);
+    hashes.set(key,sha(payload));
+    files.push({name:'Receipt '+i+'.pdf',key,type:'application/pdf',size:bytes});
+    if(!large){parts.push(Buffer.from(payload));continue;}
     const object=await query(async q=>{
       const f=await objects.store(uid,key,payload,q);
       await q('INSERT INTO files(user_id,id,mime,locator,wrapped_key) VALUES($1,$2,$3,$4,$5)',[uid,key,'application/pdf',f.locator,f.wrapped_key]);
       return f;
     });
     assert(objects.valid(object.locator));
-    hashes.set(key,sha(payload));
-    files.push({name:'Receipt '+i+'.pdf',key,type:'application/pdf',size:bytes});
     if((i+1)%256===0)console.log('Encrypted receipts',i+1);
   }
   function insert(kind,position,row){
@@ -80,14 +81,31 @@ async function seed(){
   for(let start=0;start<count;start+=1000){
     const batch=start?[]:[insert('categories',0,{id:'shopping',name:'Shopping',color:'#ff913a',icon:'bag'})];
     for(let i=start;i<start+1000;i++)batch.push(insert('transactions',i,{id:'sale-'+i,categoryId:'shopping',
-      amount:100+i,date:'2026-12-01',type:'expense',description:'Sample',attachments:files[i]?[files[i]]:[]}));
+      amount:100+i,date:'2026-12-01',type:'expense',description:'Sample',attachments:large&&files[i]?[files[i]]:[]}));
     await query(q=>q('INSERT INTO records(user_id,kind,position,id,body,fingerprint,audit_state) SELECT $1,r.* FROM jsonb_to_recordset($2) AS r(kind text,position int,id text,body text,fingerprint text,audit_state text)',[uid,JSON.stringify(batch)]));
     if(!((start+1000)%250000))console.log('Transactions',start+1000);
   }
+  return {files,parts};
+}
+async function maxUpload({files,parts}){
+  const record={id:'sale-0',categoryId:'shopping',amount:100,date:'2026-12-01',type:'expense',description:'Sample',attachments:files};
+  const manifest={rev:0,transaction:{id:record.id,create:false,record},files:files.map(({key,size})=>({key,size}))};
+  const body=new Blob([JSON.stringify(manifest),'\n',...parts]);
+  assert(body.size>=5*bytes&&body.size<5*bytes+4096);
+  const start=now();
+  const res=await fetch(site+'/cloud-api/save',{method:'POST',headers:{Origin:site,'X-Account':uid,'X-Centlet':'1',
+    'Content-Type':'application/octet-stream',Cookie:cookie},body});
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).rev,1);
+  console.log('Saved five 10 MiB receipts over HTTP',body.size,'bytes in',now()-start,'ms');
+  const state=await api('state');
+  assert.equal(state.rev,1);
+  assert.deepEqual(state.ledger.transactions[0],record);
 }
 async function test(){
-  await seed();
+  const fixture=await seed();
   assert((await api('login',{email,password})).signedIn);
+  if(!large)await maxUpload(fixture);
   const start=now(),{id}=await api('copy-new'),phases=new Set();
   const fetchJob=async()=> (await api('copy-list')).items.find(x=>x.id===id);
   let relogged=false,reads=0,worst=0;
@@ -124,7 +142,7 @@ async function test(){
   }
   if(large){assert(relogged);assert.equal(phases.size,3);}
   const restoreStart=now();
-  assert((await restore(id,0)).restored);
+  assert((await restore(id,large?0:1)).restored);
   const [{n}]=await query(q=>q("SELECT count(*)::int AS n FROM records WHERE user_id=$1 AND kind='transactions'",[uid]));
   assert.equal(n,count);
   const files=await query(q=>q('SELECT id,locator,mime,wrapped_key FROM files WHERE user_id=$1',[uid]));

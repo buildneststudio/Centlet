@@ -40,7 +40,6 @@
 .budget-edit {display:inline-grid;place-items:center;color:var(--blue);width:30px;height:30px;border-radius:10px;vertical-align:middle}
 .budget-edit:hover {background:var(--blue-soft)}
 .budget-edit .icon,.metric .budget-edit .icon {color:var(--blue);width:18px;height:18px;stroke-width:2}
-.settings-row .budget-edit {background:var(--soft);height:38px;width:38px;border-radius:12px}
 .budget-metrics .metric {padding:clamp(7px,1.25svh,17px) 0}
 .budget-metrics .metric span {font-size:clamp(14px,1.29vw,20px);gap:.48em}
 .budget-metrics .metric strong {margin-top:4px;font-size:min(2.27vw,3.7svh,calc(166cqw / var(--digits)))}

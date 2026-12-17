@@ -101,6 +101,48 @@
   }
   const cloud=window.CentletCloud;
   let state=cloud.user.ledger || initialState();
+  const settings=({currency,theme,incomeEnabled,budgetEnabled})=>({currency,theme,incomeEnabled,budgetEnabled});
+  const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+  function collectEdits(kind,previous,current,edits) {
+    // Appending a renewal or undoing an entry leaves the rest of the
+    // transaction history shared. Don't serialize or index that history.
+    let first=0,end=previous.length,stop=current.length;
+    while(first<end&&first<stop&&previous[first]===current[first])first++;
+    while(end>first&&stop>first&&previous[end-1]===current[stop-1]){end--;stop--;}
+    const old=new Map();
+    for(let i=first;i<end;i++)old.set(previous[i].id,i);
+    let last=first-1,appending=false;
+    for(let i=first;i<stop;i++){
+      const record=current[i],id=record.id,index=old.get(id);
+      if(index===undefined){
+        const edit={kind,id,record,create:true};
+        if(stop<current.length){
+          // Undo of a deletion can reuse the gap before the next row.
+          if(kind!=='transactions'||end!==first||stop!==first+1)return false;
+          edit.before=current[stop].id;
+        }
+        edits.push(edit);
+        appending=true;
+      }else{
+        if(index<=last||appending)return false;
+        old.delete(id);
+        last=index;
+        if(!same(previous[index],record))edits.push({kind,id,record,create:false});
+      }
+    }
+    for(const id of old.keys())edits.push({kind,id,record:null,create:false});
+    return true;
+  }
+  function changesFor(next) {
+    const changes={edits:[]};
+    if(!same(settings(state),settings(next)))changes.settings=settings(next);
+    // Rules and categories have ordering and collection-wide invariants.
+    for(const kind of ['categories','budgets'])if(!same(state[kind],next[kind]))changes[kind]=next[kind];
+    for(const kind of ['transactions','subscriptions','debts']){
+      if(!collectEdits(kind,state[kind],next[kind],changes.edits)||changes.edits.length>2048)return;
+    }
+    return {changes};
+  }
   function update(change,transactionId) {
     if(transactionId){
       // The editor changes exactly one transaction. Keep all other records
@@ -110,11 +152,14 @@
       const next={...state,transactions:rows};
       change(next);
       const record=next.transactions.find(r=>r.id===transactionId)??null;
-      return cloud.change(next,accept,{id:transactionId,record,create:index<0});
+      return cloud.change(next,accept,{transaction:{id:transactionId,record,create:index<0}});
     }
-    const next = JSON.parse(JSON.stringify(state));
+    // Only the id-scoped editor above mutates an existing transaction.
+    // Payments, renewals and Undo append, remove or replace whole rows.
+    const next=JSON.parse(JSON.stringify({...state,transactions:[]}));
+    next.transactions=state.transactions.slice();
     change(next);
-    return replace(next);
+    return cloud.change(next,accept,changesFor(next));
   }
   function accept(next) {
     state = next;

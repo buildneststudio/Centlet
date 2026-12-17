@@ -92,17 +92,21 @@
     tag: '<path d="M3 5a2 2 0 0 1 2-2h7l9 9a2 2 0 0 1 0 3l-6 6a2 2 0 0 1-3 0l-9-9Z"/><circle cx="8" cy="8" r="1.5"/>',
   };
   window.CentletCloud.icon = (name, extra = '') => `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${Object.hasOwn(icons,name)?icons[name]:icons.more}</svg>`;
-  // All standalone header actions use the same hit area, icon and accessible name.
-  window.CentletCloud.glassButton = (glyph,label,{className='',...attributes}={}) => {
+  function iconButton(style,glyph,label,{className='',...attributes}={},leading=''){
     const button=document.createElement('button');
     button.type='button';
-    button.className=('icon-button glass-action '+className).trim();
+    button.className=(style+' '+className).trim();
     button.title=label;
     button.setAttribute('aria-label',label);
     for(const [key,value] of Object.entries(attributes))button.setAttribute(key,value);
-    button.innerHTML=window.CentletCloud.icon(glyph);
+    const svg=window.CentletCloud.icon(glyph);
+    button.innerHTML=leading?leading+'<span class="action-glyph">'+svg+'</span>':svg;
     return button.outerHTML;
-  };
+  }
+  window.CentletCloud.glassButton = (...args)=>iconButton('icon-button glass-action',...args);
+  // Categories keep their full row as a single hit target and keyboard stop.
+  window.CentletCloud.settingsAction = (glyph,label,attributes,leading)=>
+    iconButton(leading?'':'btn action-glyph',glyph,label,attributes,leading);
 })();
 
 /*! Tabler Icons (file-type-pdf) | https://tabler.io/icons/icon/file-type-pdf

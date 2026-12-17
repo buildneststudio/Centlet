@@ -67,9 +67,10 @@ Run this PowerShell example from the repository. Use a disposable project with s
 $qa = @('compose','-p','centlet-transfer-check','--env-file','.env.example','-f','compose.yaml','-f','app/compose.build.yaml','-f','tests/load/compose.yaml')
 docker @qa up --build -d --wait
 Get-Content -Raw -Encoding UTF8 tests/integration/transfers.cjs | docker @qa exec -T -e QA_TRANSFERS=large web node -
+Get-Content -Raw -Encoding UTF8 tests/load/overlap.cjs | docker @qa exec -T --user node web node -
 ```
 
-Omit `-e QA_TRANSFERS=large` for a short run. The large run covers 120,000 transactions across 10 years, 120 plans and debts, 120 warranties and 385 attachments. One expense holds five 10 MiB PDFs. The checks compare exported bytes, verify one-use account-bound downloads, restore into a separate test account, reject incomplete backups and repeat a 10,000-row import. When finished, remove only the disposable stack with `docker @qa down --volumes`.
+Omit `-e QA_TRANSFERS=large` for a short run. The large run covers 120,000 transactions across 10 years, 120 plans and debts, 120 warranties and 385 attachments. One expense holds five 10 MiB PDFs. The checks compare exported bytes, verify one-use account-bound downloads, restore into a separate test account, check for a missing file and its recovery, reject incomplete backups and repeat a 10,000-row import. The overlap test starts two full five-file saves at once, requires both to succeed without retry and compares all ten downloads to the originals. When finished, remove only the disposable stack with `docker @qa down --volumes`.
 
 The short run also checks all five Excel templates, the unchanged sample safeguard, a 10,000-row Excel preview, a confirmed import, and direct and ZIP workbook exports.
 
@@ -81,7 +82,7 @@ Use a fresh, isolated transfer stack as above. Allow at least 45 GiB of free dis
 Get-Content -Raw -Encoding UTF8 tests/load/backup-volume.cjs | docker @qa exec -T --user node -e QA_BACKUP_VOLUME=10GiB web node -
 ```
 
-This test measures backup and restore on the server. It does not measure browser performance with a million rows. Remove the disposable stack after verification.
+The smoke run sends all five 10 MiB PDFs in one authenticated save, checks the wire size and the saved transaction, then verifies all five hashes after backup and restore. The full run measures server backup and restore independently of browser performance. Remove the disposable stack after verification.
 
 ## Optional capacity test
 
@@ -94,7 +95,7 @@ docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f 
 
 The runner checks a population of 100,000 test accounts, session lookups, sign-ins, concurrent edits and mixed traffic. The population size measures stored users. Interpret it separately from simultaneous sign-ins, error rates and response times. Some tests exercise server functions directly and omit the HTTP rate limiter. A local run cannot establish a public deployment’s maximum user count.
 
-The mixed runs use full-ledger edits to preserve the baseline. To compare the current single-transaction editor at the same peak rates, run this additional check while the isolated project is still running.
+The mixed runs use full-ledger edits to preserve the baseline. To compare the current single-transaction editor at the same peak rates, run this additional check while the isolated project is still running. It schedules 40 sign-ins, 40 edits and 1,000 session checks per second for 25 seconds. The sign-in step calls the authentication function directly. State, logout, edits and session checks use loopback HTTP. A full queue of 256 pending operations is a test failure. Check the completed count, backlog and mismatches alongside the latency percentiles.
 
 ```sh
 docker compose -p centlet-capacity -f compose.yaml -f app/compose.build.yaml -f tests/load/compose.yaml exec -T -e CENTLET_SYNTHETIC=yes -e QA_HTTP=yes -e QA_MIXED=yes -e QA_PEAK=yes -e QA_SINGLE_EDIT=yes --user node web node < tests/load/concurrency.cjs

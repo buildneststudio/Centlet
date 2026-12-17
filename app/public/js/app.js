@@ -34,7 +34,7 @@
   const motion = window.CentletMotion;
   const appLock = window.CentletLock;
 
-  const {icon,esc,glassButton} = window.CentletCloud;
+  const {icon,esc,glassButton,settingsAction} = window.CentletCloud;
   const state = () => store.get();
   const transaction = id => state().transactions.find(t=>t.id===id);
   const repayments = debt => debt.payments;
@@ -633,10 +633,9 @@
     const cats=state().categories;
     return cats.filter(c=>c.name.toLowerCase().includes(categoryQuery.toLowerCase().trim())).map(c=>{
       const style=store.categoryStyle(c);
-      return `<button
-      class="category-edit" data-action="rename-category" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.name)}">
-      <span class="entry-icon" style="--tint:${style.color}">${icon(style.icon)}</span>
-      <span>${esc(c.name)}</span>${icon('edit')}</button>`;
+      return settingsAction('edit','Edit '+c.name,
+        {className:'category-edit','data-action':'rename-category','data-id':c.id,'aria-haspopup':'dialog'},
+        `<span class="entry-icon" style="--tint:${style.color}">${icon(style.icon)}</span><span>${esc(c.name)}</span>`);
     }).join('') || '<p class="empty">No matching categories.</p>';
   }
   function settingsCard(id, title, glyph, detail, body) {
@@ -669,7 +668,8 @@
         ${settingsCard('preferences','Preferences','settings','Currency, theme, tracking and PIN',prefs)}
         ${settingsCard('backups','Backup &amp; restore','cloud','Verified ZIP files and automatic backups',backups)}
         ${settingsCard('logs','Logs','file','Review and download account diagnostics',
-          '<p class="section-description">Browse technical events for this account. Financial records, attachments and sign-in details stay out of diagnostic files.</p><div class="settings-actions"><button class="btn" data-action="browse-logs">Browse logs</button></div>')}
+          `<div class="settings-row"><div class="settings-row-title">Account logs</div>
+            ${settingsAction('eye','View logs',{'data-action':'browse-logs','aria-haspopup':'dialog'})}</div>`)}
       </div>
       <div class="settings-column">
         ${settingsCard('category-settings','Categories','list',state().categories.length+' categories · Add, edit or remove',categories)}
@@ -1001,7 +1001,7 @@
     errorAt(dialog,'');
     try {
       await window.CentletCloud.withSaveButton(button,async progress=>{
-        // Paint the locked sheet before encoding potentially large receipt files.
+        // Paint the locked sheet before starting a large upload.
         if(attachments)await new Promise(resolve=>setTimeout(resolve,20));
         await receipts.commit(files,refs=>store.update(next=>update(next,refs),transactionId),progress);
       },action?{leaving:true,pending:'Removing…',success:'Removed'}:{leaving:true,attachments});
@@ -1009,6 +1009,10 @@
     } catch(error) {
       const failure=error.status===413?'This upload is too large. Remove a file or choose smaller attachments, then save again.':
         error.status===400?error.message||'Check the entry and attachments, then try again.':
+        error.code==='UPLOAD_BUSY'?'Uploads are busy. Try again in a few seconds.'+(error.reference||''):
+        error.code==='STORAGE_MISMATCH'?error.message+' Your draft is here.':
+        error.status===429?'Too many attempts. Your draft is here. Wait a few minutes before saving again.':
+        error.status>=500?'The server couldn’t confirm this save. Check the saved entries before retrying.'+(error.reference||''):
         error.retryable?'Save not confirmed. Your draft is here. Reconnect and try saving again.':
         error.name==='NotReadableError'?'Couldn’t read an attachment. Choose the file again.':
         'Save not confirmed. Close this form and check the sync status before trying again.';

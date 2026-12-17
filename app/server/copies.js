@@ -7,6 +7,16 @@ const {once}=require('node:events');
 const {pipeline}=require('node:stream/promises');
 const validId=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const defaults={enabled:false,frequency:'daily',hour:2,minute:0,keep:7};
+// The public filename is derived from the creation instant. Storage and
+// authorization always use the opaque account and copy IDs.
+function filenameFormatter(zone){
+  const format=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',
+    day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  return created=>{
+    const {year,month,day,hour,minute,second}=Object.fromEntries(format.formatToParts(created).map(p=>[p.type,p.value]));
+    return 'backup_'+year+month+day+'_'+hour+minute+second+'.zip';
+  };
+}
 function plan(b){
   const {enabled,frequency,hour,minute,keep}=b;
   if(typeof enabled!=='boolean'||!['hourly','daily','weekly'].includes(frequency)||
@@ -29,7 +39,10 @@ async function list(q,id,p){
     LEFT JOIN copy_progress j ON c.user_id=j.user_id AND c.id=j.copy_id AND c.status='queued'
     WHERE c.user_id=$1 AND c.status<>'upload' ORDER BY created DESC`,[id]);
   const [u]=await q('SELECT copy_due FROM users WHERE id=$1',[id]);
-  return {items,plan:p.copy_plan||defaults,next:u.copy_due,zone:p.messages.zone};
+  const filename=filenameFormatter(p.messages.zone);
+  for(const item of items)item.filename=filename(item.created);
+  return {items,plan:p.copy_plan||defaults,next:u.copy_due,zone:p.messages.zone,
+    check:p.last_check,restore:p.last_restore};
 }
 async function enqueue(q,id,automatic){
   const [row]=await q('INSERT INTO account_copies(user_id,automatic,attachments,request_id) VALUES($1,$2,true,$3) RETURNING id',[id,automatic,logs.current()?.requestId]);
@@ -40,11 +53,12 @@ async function clearUpload(q,id){
   storage.removeAfterCommit(q,id,await q("DELETE FROM account_copies WHERE user_id=$1 AND status='upload' RETURNING id,status",[id]));
   await q('UPDATE users SET copy_expiry=NULL WHERE id=$1',[id]);
 }
-async function action(q,ctx,id,p,action,b){
+async function action(q,ctx,id,p,action,b,progress){
   if(action==='copy-list')return list(q,id,p);
   await storage.guard();
   if(action==='copy-plan'){
-    p.copy_plan=plan(b);
+    // A quick switch on another device must preserve the latest schedule.
+    p.copy_plan=plan(b.toggleOnly===true?{...(p.copy_plan||defaults),enabled:b.enabled}:b);
     await q('UPDATE preferences SET copy_plan=$2 WHERE user_id=$1',[id,p.copy_plan]);
     await schedule(q,id,p);
     return list(q,id,p);
@@ -81,13 +95,15 @@ async function action(q,ctx,id,p,action,b){
     return {};
   }
   if(action==='copy-restore'&&['ready','upload'].includes(copy.status)){
-    await limit('restore-zip:'+id,10,600);
+    if(['queued','running'].includes(p.last_check?.status))fail('Wait for the attachment check to finish before restoring.',409);
+    if(!progress)await limit('restore-zip:'+id,10,600);
     if(b.rev!==p.rev)fail('Your account has changed. Reload before restoring.',409);
     if(b.confirm!==true)fail('Confirm the restore first.');
+    if(b.taskId!==undefined)return require('./maintenance').enqueue(q,id,p,'restore',b);
     const start=performance.now();
     const details=()=>({phase:'restore',bytes:Number(copy.bytes),format:'zip',durationMs:Math.ceil(performance.now()-start)});
     let restored;
-    try{restored=await archive.restore(q,id,copy,p);}
+    try{restored=await archive.restore(q,id,copy,p,progress);}
     catch(e){
       logs.record('restore_result','error',{...details(),outcome:'failed',error:e,code:e.code||'INVALID_ARCHIVE'});
       if(e.status)throw e;
@@ -97,12 +113,12 @@ async function action(q,ctx,id,p,action,b){
     const [prefs]=await q('SELECT messages,copy_plan FROM preferences WHERE user_id=$1',[id]);
     await schedule(q,id,prefs);
     logs.after(q,'restore_result',{...details(),...restored});
-    return {restored:true};
+    return progress?restored:{restored:true};
   }
   if(action==='copy-download'&&copy.status==='ready'){
     const bytes=Number(copy.bytes);
     await storage.checkArchive(id,b.id,bytes);
-    return {bytes,created:copy.created,verified:copy.verified};
+    return {bytes,filename:filenameFormatter(p.messages.zone)(copy.created),verified:copy.verified};
   }
   fail('Backup unavailable.',404);
 }
@@ -110,15 +126,13 @@ async function action(q,ctx,id,p,action,b){
 // Called only after session, lock, origin and account checks. Do not hold
 // database locks while waiting for a slow browser to drain the socket.
 async function download(res,uid,cid,info,include){
-  const date=info.created.toISOString().slice(0,19).replaceAll(':','-');
+  const headers={'Content-Type':'application/zip','Content-Disposition':'attachment; filename="'+info.filename+'"'};
   const query=fn=>transaction(async q=>{await scope(q,uid);return fn(q);});
   if(include&&!info.verified){
-    res.writeHead(200,{'Content-Type':'application/zip',
-      'Content-Disposition':'attachment; filename="Centlet-complete-'+date+'.zip"'});
+    res.writeHead(200,headers);
     return pipeline(archive.complete(uid,cid,info.bytes,query),res);
   }
-  res.writeHead(200,{'Content-Type':'application/zip','Content-Length':info.bytes,
-    'Content-Disposition':'attachment; filename="Centlet-'+(info.verified?'complete-':'')+date+'.zip"'});
+  res.writeHead(200,{...headers,'Content-Length':info.bytes});
   const abort=new AbortController();
   res.once('close',()=>abort.abort());
   for(let i=0;i*archive.PART<info.bytes;i++){
@@ -131,12 +145,13 @@ async function download(res,uid,cid,info,include){
 
 const running=new Set();
 async function claim(q){
-  const [u]=await q(`SELECT id,copy_pending,copy_due<=now() AS due,copy_expiry<=now() AS expired FROM users
-    WHERE (copy_pending OR copy_due<=now() OR copy_expiry<=now()) AND NOT (id=ANY($1::uuid[]))
+  const [u]=await q(`SELECT id,maintenance,copy_pending,copy_due<=now() AS due,copy_expiry<=now() AS expired FROM users
+    WHERE (maintenance IS NOT NULL OR copy_pending OR copy_due<=now() OR copy_expiry<=now()) AND NOT (id=ANY($1::uuid[]))
     ORDER BY copy_due NULLS LAST LIMIT 1 FOR UPDATE SKIP LOCKED`,[[...running]]);
   if(!u)return;
   const {id}=u;
   await scope(q,id);
+  if(u.maintenance)return require('./maintenance').claim(q,id,u.maintenance);
   if(u.expired)await clearUpload(q,id);
   if(u.copy_pending){
     const [copy]=await q("SELECT id,request_id FROM account_copies WHERE user_id=$1 AND status='queued' LIMIT 1",[id]);
@@ -171,9 +186,10 @@ function failureCode(error,phase){
   if(error.status===400)return 'RECORD_INVALID';
   return 'BACKUP_FAILED';
 }
-async function work({id,cid}){
+async function work({id,cid,job}){
   const start=performance.now();
   logs.bind(id);
+  if(job)return require('./maintenance').work(id,job);
   let event='backup_job',pruned=0,last={phase:'queued'};
   try{
     const completed=await transaction(async q=>{

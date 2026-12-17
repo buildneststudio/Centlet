@@ -165,7 +165,7 @@ window.CentletViewer=({load,report,names=[],index=0})=>{
       if(stamp!==version)return;
       status.textContent=link?'Preview unavailable. Use Share to download the file.':
         report?'Couldn’t prepare this report. Try a shorter period or reconnect.':
-        error.status===404?'File not available. Restore it to the uploads folder and try again.':
+        error.status===404?'File unavailable. Run Check attachments in Settings → Backup & restore.':
         'Unable to open this file. Check your connection.';
     }
   }

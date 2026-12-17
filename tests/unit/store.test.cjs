@@ -275,10 +275,12 @@ function sampleLedger(store) {
 
 function createStore() {
   let failWrites = false;
+  let lastWrite;
   let sequence = 0;
   const CentletCloud = {
     user:{ledger:null},
-    change(next,accept){
+    change(next,accept,operation){
+      lastWrite=operation;
       if(failWrites)throw new Error('save unavailable');
       return accept(next);
     }
@@ -294,8 +296,40 @@ function createStore() {
   const store=context.window.CentletStore;
   assert.equal(store.get().transactions.length,0);
   store.replace(sampleLedger(store));
-  return { store: context.window.CentletStore, reports: context.window.CentletReports, failWrites: () => { failWrites = true; } };
+  return { store, reports: context.window.CentletReports, lastWrite:()=>lastWrite, failWrites: () => { failWrites = true; } };
 }
+
+test('normal edits, renewals and Undo never serialize an unrelated transaction history',()=>{
+  const {store,lastWrite}=createStore(),data=store.initialState();
+  data.transactions=Array.from({length:36000},(_,i)=>({id:'tx'+i,type:'expense',amount:100,date:'2026-10-01'}));
+  data.transactions[0].toJSON=()=>{throw Error('Unrelated history was serialized');};
+  store.replace(data);
+  const packet=()=>JSON.parse(JSON.stringify(lastWrite())).changes;
+  const plan={id:'music',name:'Music',automatic:true,amount:500,frequency:'monthly',nextDue:'2026-12-01',paused:false};
+  store.update(s=>{s.subscriptions.push({...plan});store.recordAutomatic(s);});
+  assert.deepEqual(packet().edits.map(e=>[e.kind,e.create]),[['transactions',true],['subscriptions',true]]);
+  assert.equal(packet().edits[0].record.occurrence,'music:2026-12-01');
+  assert.equal(packet().edits[1].record.nextDue,'2027-01-01');
+  assert.ok(JSON.stringify(packet()).length<1024);
+  store.update(s=>{s.transactions.pop();s.subscriptions[0]=plan;});
+  assert.equal(packet().edits[0].record,null);
+  assert.deepEqual(packet().edits[1].record,plan);
+  const previous=store.get().transactions[123];
+  store.update(s=>s.transactions.splice(123,1),'tx123');
+  assert.equal(lastWrite().transaction.record,null);
+  store.update(s=>s.transactions.splice(123,0,previous));
+  assert.deepEqual(packet().edits,[{kind:'transactions',id:'tx123',create:true,before:'tx124',record:previous}]);
+  store.update(s=>{s.debts.push({id:'loan',payments:[]});});
+  const confirmed=store.get();
+  store.update(s=>s.debts[0].payments.push({id:'p',amount:300}));
+  assert.equal(confirmed.debts[0].payments.length,0);
+  assert.deepEqual(packet().edits.map(e=>[e.kind,e.create,e.record.payments.length]),[['debts',false,1]]);
+  store.update(s=>{s.theme='dark';});
+  assert.equal(packet().settings.theme,'dark');
+  assert.deepEqual(packet().edits,[]);
+  store.update(s=>s.budgets.push({id:'b'}));
+  assert.deepEqual(packet(),{edits:[],budgets:[{id:'b'}]});
+});
 
 test('a rejected transaction change leaves the last confirmed receipt and entry intact',()=>{
   const {store,failWrites}=createStore(),initial=store.initialState();

@@ -8,7 +8,7 @@
       enable:['shield','Set up two-factor authentication'],'manage-tg':['edit','Edit Telegram']};
     if(actions[key]){
       const [glyph,label]=actions[key];
-      return `<button class="btn action-glyph" type="button" data-cloud="${key}" title="${label}" aria-label="${label}">${c.icon(glyph)}</button>`;
+      return c.settingsAction(glyph,label,{'data-cloud':key});
     }
     return `<button class="btn btn-small ${cls}" type="button" data-cloud="${key}">${text}</button>`;
   }

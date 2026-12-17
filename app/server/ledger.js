@@ -1,5 +1,6 @@
 'use strict';
-const {fail,seal,open,mac,testMail,emailAvailable,serverTelegram,limit}=require('./db');
+const {setImmediate:yieldToIO}=require('node:timers/promises');
+const {fail,seal,open,mac,encrypt,decrypt,testMail,emailAvailable,serverTelegram,limit}=require('./db');
 const logs=require('./logs');
 const audit=require('./audit');
 const objects=require('./attachments');
@@ -122,7 +123,10 @@ async function pendingWarranties(q,id,today,email,telegram){
 async function readRecords(q,id,settings,filter=kinds,read){
   const s={...settings};
   for(const k of filter)s[k]=[];
-  for(const r of await q('SELECT kind,id,body,reminder_read,warranty_read FROM records WHERE user_id=$1 AND kind=ANY($2) ORDER BY position',[id,filter])){
+  let processed=0;
+  for(const r of await q('SELECT kind,id,body,reminder_read,warranty_read FROM records WHERE user_id=$1 AND kind=ANY($2) ORDER BY kind,position',[id,filter])){
+    // Let other requests make progress during a large account's decryption.
+    if(++processed%1024===0)await yieldToIO();
     const tag=id+':'+r.kind+':'+r.id,record=open(tag,r.body);
     s[r.kind].push(record);
     if(read&&r.reminder_read){
@@ -136,44 +140,118 @@ async function readRecords(q,id,settings,filter=kinds,read){
   }
   return s;
 }
+// Derivatives are replaceable and kept out of the ledger and portable ZIP.
+// Store only a bounded encrypted preview, never a client-supplied path.
+function thumbnail(id,key,value){
+  if(!str(value,16384)||!value)return null;
+  const image=Buffer.from(value,'base64');
+  if(!matchesReceipt(image,'image/jpeg')||image.toString('base64')!==value)return null;
+  return encrypt('thumbnail:'+id+':'+key,image);
+}
 async function upload(q,id,files,refs){
   check(Array.isArray(files)&&files.length<=refs.size);
   const added=new Set();
   for(const file of files){
-    check(uuid(file?.key)&&refs.has(file.key)&&!added.has(file.key)&&str(file.bytes,13981016));
+    check(uuid(file?.key)&&refs.has(file.key)&&!added.has(file.key));
     added.add(file.key);
-    const raw=Buffer.from(file.bytes,'base64');
-    check(raw.length>0&&raw.length<=10485760&&raw.toString('base64')===file.bytes);
+    const binary=Buffer.isBuffer(file.bytes);
+    check(binary||str(file.bytes,13981016));
+    const raw=binary?file.bytes:Buffer.from(file.bytes,'base64');
+    check(raw.length>0&&raw.length<=10485760&&(binary||raw.toString('base64')===file.bytes));
     if(!matchesReceipt(raw,refs.get(file.key)))fail('An attachment is damaged or its format does not match its type. Choose another image or PDF.');
     const stored=await objects.store(id,file.key,raw,q).catch(error=>{
       logs.record('attachment_upload','error',{error,outcome:'failed'});throw error;
     });
-    await q('INSERT INTO files(user_id,id,mime,locator,wrapped_key) VALUES($1,$2,$3,$4,$5)',[id,file.key,refs.get(file.key),stored.locator,stored.wrapped_key]);
+    const preview=refs.get(file.key).startsWith('image/')?thumbnail(id,file.key,file.thumbnail):null;
+    const inserted=await q('INSERT INTO files(user_id,id,mime,locator,wrapped_key,thumbnail) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,id) DO NOTHING RETURNING id',
+      [id,file.key,refs.get(file.key),stored.locator,stored.wrapped_key,preview]);
+    check(inserted.length===1);
   }
   if(files.length)logs.after(q,'attachment_upload',{count:files.length});
 }
 
-// A one-row write uses the same account revision, validation, file storage,
-// encryption and audit trigger as a full save. Retained receipts must already
-// belong to this entry. Other entries and their files are never replaced.
-async function saveTransaction(q,id,b){
-  const edit=b.transaction;
-  check(!b.ledger&&validId(edit?.id)&&typeof edit.create==='boolean'&&Array.isArray(b.files));
-  const {id:key,record,create}=edit;
-  check((record===null&&!create)||record?.id===key);
-  const refs=validate({categories:[],transactions:record?[record]:[],subscriptions:[],debts:[]},new Map(),true);
-  const [updated]=await q('UPDATE preferences SET rev=rev+1 WHERE user_id=$1 AND rev=$2 RETURNING rev',[id,b.rev]);
+// Sparse writes use the same revision, validation, encryption, audit and
+// transaction as a full replacement. Omitted records are never deleted.
+const editable=['transactions','subscriptions','debts'];
+function receiptOwners(kind,record){
+  const owners=new Map();
+  if(record){
+    for(const f of record.attachments||[])owners.set(f.key,{type:f.type,owner:null});
+    if(kind==='debts')for(const p of record.payments){
+      for(const f of p.attachments||[])owners.set(f.key,{type:f.type,owner:p.id});
+    }
+  }
+  return owners;
+}
+async function saveChanges(q,id,b,changes){
+  check(b.ledger===undefined&&Array.isArray(b.files)&&Array.isArray(changes?.edits)&&changes.edits.length<=2048);
+  check(Object.keys(changes).every(k=>['edits','categories','budgets','settings'].includes(k)));
+  const s={categories:[],budgets:[],transactions:[],subscriptions:[],debts:[]};
+  const replacements=['categories','budgets'].filter(k=>changes[k]!==undefined);
+  for(const k of replacements)s[k]=changes[k];
+  const groups=new Map(),positions=new Map();
+  for(const edit of changes.edits){
+    check(edit&&editable.includes(edit.kind)&&validId(edit.id)&&typeof edit.create==='boolean');
+    const {kind,id:key,create,record,before}=edit;
+    check((record===null&&!create)||record?.id===key);
+    check(before===undefined||(kind==='transactions'&&create&&validId(before)&&changes.edits.length===1));
+    if(!groups.has(kind))groups.set(kind,new Map());
+    const group=groups.get(kind);
+    check(!group.has(key));
+    group.set(key,edit);
+    if(record)s[kind].push(record);
+  }
+  const refs=validate(s,new Map(),!replacements.includes('categories'));
+  const settings=changes.settings===undefined?null:preferences(changes.settings);
+  const [updated]=await q(`UPDATE preferences SET settings=coalesce($3::jsonb,settings),rev=rev+1
+    WHERE user_id=$1 AND rev=$2 RETURNING rev`,[id,b.rev,settings]);
   if(!updated)fail('A newer version is available. Reload before editing.',409);
-  const [row]=await q("SELECT body,position FROM records WHERE user_id=$1 AND kind='transactions' AND id=$2",[id,key]);
-  check(create?!row:!!row);
-  const tag=id+':transactions:'+key;
-  const previous=row?open(tag,row.body):null;
+
+  // Only category order and budget uniqueness require a complete collection.
+  const existing=replacements.length?await q('SELECT id,kind,position,fingerprint FROM records WHERE user_id=$1 AND kind=ANY($2)',[id,replacements]):[];
   const removed=[];
-  for(const file of previous?.attachments||[]){
-    if(refs.has(file.key)){
-      check(refs.get(file.key)===file.type);
-      refs.delete(file.key);
-    }else removed.push(file.key);
+  for(const [kind,edits] of groups){
+    const rows=await q('SELECT id,kind,position,fingerprint,body FROM records WHERE user_id=$1 AND kind=$2 AND id=ANY($3)',[id,kind,[...edits.keys()]]);
+    existing.push(...rows);
+    const previous=new Map(rows.map(r=>[r.id,r]));
+    let next;
+    if([...edits.values()].some(e=>e.create)){
+      // All writers allocate distinct, nonnegative positions under the
+      // account lock. The indexed tail bounds the row count even after
+      // deletes. Only count the full collection if holes could matter.
+      const [tail]=await q(`SELECT position FROM records WHERE user_id=$1 AND kind=$2
+        ORDER BY position DESC LIMIT 1`,[id,kind]);
+      next=tail?tail.position+1:0;
+      const growth=s[kind].length-rows.length;
+      if(next+growth>recordLimit(kind)){
+        const [stats]=await q('SELECT count(*) AS count FROM records WHERE user_id=$1 AND kind=$2',[id,kind]);
+        check(Number(stats.count)+growth<=recordLimit(kind));
+      }
+    }
+    for(const [key,{create,record,before}] of edits){
+      const row=previous.get(key),tag=kind+':'+key;
+      check(create?!row:!!row);
+      if(before!==undefined){
+        // Undo a deletion in place. The revision check excludes concurrent
+        // writers and the adjacent slot must still be free.
+        const [slot]=await q(`SELECT r.position-1 AS pos FROM records r
+          WHERE r.user_id=$1 AND r.kind=$2 AND r.id=$3 AND r.position>0 AND NOT EXISTS (
+            SELECT 1 FROM records WHERE user_id=$1 AND kind=$2 AND position=r.position-1)`,[id,kind,before]);
+        check(slot);
+        positions.set(tag,slot.pos);
+      }else if(record)positions.set(tag,row?.position??next++);
+      if(!row)continue;
+      const kept=receiptOwners(kind,record);
+      for(const [file,prior] of receiptOwners(kind,open(id+':'+tag,row.body))){
+        if(kept.has(file)){
+          check(kept.get(file).type===prior.type&&kept.get(file).owner===prior.owner);
+          refs.delete(file);
+        }else{
+          check(!refs.has(file));
+          removed.push(file);
+        }
+      }
+    }
   }
   check(refs.size===b.files.length);
   await upload(q,id,b.files,refs);
@@ -181,21 +259,7 @@ async function saveTransaction(q,id,b){
     await q('DELETE FROM files WHERE user_id=$1 AND id=ANY($2::uuid[])',[id,removed]);
     logs.after(q,'attachment_delete',{count:removed.length});
   }
-  if(record){
-    let position=row?.position;
-    if(create){
-      const [stats]=await q("SELECT count(*) AS count,coalesce(max(position),-1)+1 AS pos FROM records WHERE user_id=$1 AND kind='transactions'",[id]);
-      check(stats.count<recordLimit('transactions'));
-      position=stats.pos;
-    }
-    await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due)
-      VALUES($1,'transactions',$2,$3,$4,$5,$6,$7)
-      ON CONFLICT(user_id,kind,id) DO UPDATE SET body=excluded.body,fingerprint=excluded.fingerprint,
-        audit_state=excluded.audit_state,warranty_due=excluded.warranty_due`,
-      [id,key,position,seal(tag,record),mac(id+':'+JSON.stringify(record)),audit.snapshot(id,'transactions',record),warrantyDue(id,record)]);
-  }else await q("DELETE FROM records WHERE user_id=$1 AND kind='transactions' AND id=$2",[id,key]);
-  logs.after(q,'ledger_saved');
-  return {rev:updated.rev};
+  return writeRecords(q,id,s,existing,updated,positions);
 }
 async function save(q,id,b){
   const s=b.ledger,settings=preferences(s),refs=validate(s);
@@ -207,6 +271,9 @@ async function save(q,id,b){
   const actual=await q('SELECT id,mime FROM files WHERE user_id=$1',[id]);
   check(actual.length===refs.size&&actual.every(r=>refs.get(r.id)===r.mime));
   const existing=await q('SELECT id,kind,position,fingerprint FROM records WHERE user_id=$1',[id]);
+  return writeRecords(q,id,s,existing,updated);
+}
+async function writeRecords(q,id,s,existing,updated,positions){
   const old=new Map(existing.map(r=>[r.kind+':'+r.id,r])),changed=[],automatic=[];
   let renewals=0,recurring=0,loans=0;
   for(const k of kinds){
@@ -214,7 +281,7 @@ async function save(q,id,b){
     s[k].forEach(record=>{
       const key=k+':'+record.id,prev=old.get(key),fingerprint=mac(id+':'+JSON.stringify(record));
       // Preserve holes left by deletions. Only a real reorder needs new positions.
-      const position=prev?.position>last?prev.position:last+1;
+      const position=positions?.get(key)??(prev?.position>last?prev.position:last+1);
       last=position;
       old.delete(key);
       if(prev?.fingerprint!==fingerprint){
@@ -233,9 +300,12 @@ async function save(q,id,b){
   }
   if(renewals)logs.after(q,'subscription_renewal',{count:renewals});
   if(recurring)logs.after(q,'recurring_processing',{count:recurring});
-  if(loans)logs.after(q,'installment_processing',{count:loans});
+  if(loans)logs.after(q,'debt_saved',{count:loans});
   logs.after(q,'ledger_saved');
-  if(old.size)await q(`DELETE FROM records WHERE user_id=$1 AND (kind||':'||id)=ANY($2)`,[id,[...old.keys()]]);
+  if(old.size)for(const kind of kinds){
+    const ids=[...old.values()].filter(r=>r.kind===kind).map(r=>r.id);
+    if(ids.length)await q('DELETE FROM records WHERE user_id=$1 AND kind=$2 AND id=ANY($3)',[id,kind,ids]);
+  }
   // Keep each statement bounded, but commit all batches and their triggers together.
   for(const rows of [changed,automatic]){
     if(!rows.length)continue;
@@ -359,10 +429,19 @@ async function account(q,ctx,u,s,action,b){
     if(prefs.zone!==p.messages.zone&&p.copy_plan?.enabled)await require('./copies').schedule(q,id,{...p,messages:prefs});
     return {};
   }
+  if(action==='attachment-check'){
+    await limit('check-files:'+id,6,600);
+    await require('./storage').guard('uploads');
+    return require('./maintenance').enqueue(q,id,p,'check',b);
+  }
   if(action.startsWith('copy-'))return require('./copies').action(q,ctx,id,p,action,b);
   if(action==='currency')return changeCurrency(q,id,p,b);
   if(action==='save'){
-    if(b.transaction!==undefined)return saveTransaction(q,id,b);
+    if(b.transaction!==undefined){
+      check(b.changes===undefined);
+      return saveChanges(q,id,b,{edits:[{...b.transaction,kind:'transactions'}]});
+    }
+    if(b.changes!==undefined)return saveChanges(q,id,b,b.changes);
     // Allow clients opened before this release to save until an account
     // actually uses budgets. Never let an incomplete ledger erase rules.
     if(b.ledger?.budgets===undefined&&(p.settings.budgetEnabled||
@@ -373,12 +452,33 @@ async function account(q,ctx,u,s,action,b){
   // Session and account ownership are checked before this handler. Pin
   // receipt downloads to the same revision as the exported ledger.
   if(action==='backup')return {rev:p.rev,ledger:await readRecords(q,id,p.settings)};
+  if(action==='file-previews'){
+    check(Array.isArray(b.keys)&&b.keys.length<=5&&b.keys.every(uuid));
+    const rows=await q('SELECT id,thumbnail FROM files WHERE user_id=$1 AND id=ANY($2::uuid[])',[id,b.keys]);
+    const previews={};
+    for(const row of rows){
+      previews[row.id]=null;
+      if(row.thumbnail){
+        try{previews[row.id]=decrypt('thumbnail:'+id+':'+row.id,row.thumbnail).toString('base64');}
+        catch{/* A damaged cache entry must never prevent access to the original. */}
+      }
+    }
+    return {previews};
+  }
+  if(action==='cache-preview'){
+    check(uuid(b.key));
+    const image=thumbnail(id,b.key,b.thumbnail);
+    check(image);
+    if(b.rev===p.rev)await q("UPDATE files SET thumbnail=$3 WHERE user_id=$1 AND id=$2 AND thumbnail IS NULL AND mime LIKE 'image/%'",[id,b.key,image]);
+    return {};
+  }
   if(action==='file'){
     if(b.rev!==undefined&&b.rev!==p.rev)fail('The account changed during export. Try again.',409);
     check(uuid(b.key));
     const [f]=await q('SELECT id,mime,locator,wrapped_key FROM files WHERE user_id=$1 AND id=$2',[id,b.key]);
-    if(!f)fail('Attachment unavailable.',404);
-    return {mime:f.mime,bytes:(await objects.load(id,f)).toString('base64')};
+    if(!f)throw Object.assign(Error('Attachment unavailable.'),{status:404,code:'FILE_REFERENCE'});
+    const bytes=await objects.load(id,f);
+    return {mime:f.mime,bytes:b.binary===true?bytes:bytes.toString('base64')};
   }
   fail('Unknown action',404);
 }

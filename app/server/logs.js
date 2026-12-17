@@ -77,7 +77,7 @@ function createLogger({role,root='/storage/logs',level='info',days=30,compressio
     const severity=status>=500?'error':status>=400||outcome==='denied'||slow?'warn':'info';
     const result=status===429?'limited':status===499?'cancelled':status>=400?'failed':outcome||'ok';
     const v={action,status,durationMs,outcome:result,code};
-    if(severity==='info'&&['poll','active','config','copy-part','copy-list','export-status'].includes(action))return;
+    if(severity==='info'&&['poll','active','config','copy-part','copy-list','copy-progress','export-status'].includes(action))return;
     record('request',severity,v);
     const ctx=current();
     if(ctx?.queries)record('request_detail','debug',{action,count:ctx.queries,durationMs:Math.ceil(ctx.queryMs),outcome:result});

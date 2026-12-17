@@ -9,7 +9,6 @@
   const locationNote=()=>`<div class="copy-location">
     <strong>Encrypted storage</strong>
     <code dir="ltr">storage/uploads/${esc(c.user.id)}/</code>
-    <p class="settings-row-note">Keep the original storage folder when updating Centlet. Download a verified backup and save a copy outside this server.</p>
   </div>`;
   const active=el=>el.getAttribute('aria-checked')==='true';
   const change=el=>el.setAttribute('aria-checked',String(!active(el)));
@@ -17,6 +16,7 @@
   // Two copies made in the same minute should be distinguishable before restoring or deleting.
   const timestamp=new Intl.DateTimeFormat('en',{...dateOptions,second:'2-digit'});
   const date=value=>timestamp.format(new Date(value));
+  const lastCheck=new Intl.DateTimeFormat('en',{...dateOptions,year:undefined});
   const size=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
   const problems={
     SPACE:'Free some space on the backup drive and try again.',
@@ -42,14 +42,44 @@
   // The server owns the job. Reopen the manager or sign in on another
   // device to see the same job, without storing anything in the browser.
   let summaryTimer,summaryVersion=0;
+  function health(job){
+    const area=document.querySelector('#settings-backups [data-file-health]');
+    if(!area)return;
+    const busy=['queued','running'].includes(job?.status);
+    const check=area.querySelector('button'),note=area.querySelector('[role=status]');
+    check.disabled=busy;
+    check.textContent=busy?'Checking…':job?'Check again':'Check';
+    if(busy){
+      note.textContent=job.total?job.completed.toLocaleString()+' of '+job.total.toLocaleString()+' files checked':'Waiting for the backup worker…';
+    }else if(job?.status==='failed'){
+      note.textContent=problems[job.reason]||'Check interrupted. Review the logs and try again.';
+    }else if(job){
+      const n=job.files-job.skipped;
+      note.textContent=job.files?n.toLocaleString()+' of '+job.files.toLocaleString()+' files verified':'No attachments to check';
+      note.append(document.createElement('br'),lastCheck.format(new Date(job.at)));
+      if(job.skipped)note.append(' · '+job.skipped.toLocaleString()+' unavailable. Check the original uploads folder or recover the files from a verified backup.');
+      else if(job.rev!==c.user.rev)note.append(' · Records have changed since this check.');
+    }
+    return busy;
+  }
   function summary(data){
     const node=document.querySelector('#settings-backups [data-copy-summary]');
     if(!node)return;
+    const toggle=document.querySelector('#settings-backups [data-copy=schedule]');
+    toggle.setAttribute('aria-checked',String(data.plan.enabled));
+    toggle.disabled=false;
     const latest=data.items.find(i=>i.status==='queued')||data.items[0];
-    node.innerHTML=latest?.status==='queued'?progressCard(latest):latest?
-      '<p class="settings-row-note">'+(latest.status==='failed'?'Last backup failed · Check Manage backups':(latest.verified?'Last verified backup':'Last backup')+' · '+date(latest.created))+'</p>':'';
-    document.querySelector('#settings-backups [data-copy=create]').disabled=latest?.status==='queued';
-    return latest?.status==='queued';
+    const short=new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:data.zone});
+    document.querySelector('[data-copy-note]').textContent=latest?.status==='failed'?'Last backup failed · See backup list':
+      latest?.status==='ready'?'Last backup · '+short.format(new Date(latest.created)):
+      data.next?'Next backup · '+short.format(new Date(data.next)):'';
+    node.innerHTML=latest?.status==='queued'?progressCard(latest):'';
+    if(data.restore){
+      const result=node.appendChild(document.createElement('p'));
+      result.className='settings-row-note';
+      result.textContent=(data.restore.status==='done'?'Last restore completed':'Last restore stopped · Check the logs')+' · '+date(data.restore.at);
+    }
+    return health(data.check)||latest?.status==='queued';
   }
   c.watchBackups=async()=>{
     clearTimeout(summaryTimer);
@@ -66,15 +96,48 @@
   c.backupSettings=options=>{
     ({dialog,notify,icon,rememberTab,ask,importBackup}=options);
     queueMicrotask(c.watchBackups);
-    return `<p class="section-description">Save records, preferences and attachments together. Centlet checks every file and verifies the saved ZIP.</p>
-      <div class="settings-actions copy-actions">${create()}<button type="button" class="btn action-glyph" data-copy="manage" title="Manage backups" aria-label="Manage backups">${icon("settings")}</button></div>
-      <div data-copy-summary></div>${locationNote()}`;
+    return `${row('Automatic backups','<span data-copy-note></span>',
+      `<div class="pin-controls copy-actions">
+        ${c.settingsAction('folder','Open backup manager',{'data-copy':'manage','aria-haspopup':'dialog'})}
+        ${switchButton('Automatic backups',false,'data-copy="schedule" disabled')}
+      </div>`)}
+      <div data-copy-summary></div>
+      <div data-file-health>${row('Attachment health','<span role="status"></span>',
+        '<button type="button" class="btn btn-small" data-check-files aria-label="Check attachments">Check</button>')}</div>${locationNote()}`;
   };
-  c.showBackups=tab=>start(false,tab);
-  document.addEventListener('click',event=>{
+  c.showBackups=tab=>start(tab);
+  document.addEventListener('click',async event=>{
+    const check=event.target.closest('#settings-backups [data-check-files]');
+    if(check&&!check.disabled){
+      clearTimeout(summaryTimer);summaryVersion++;
+      try{
+        const job=await c.withSaveButton(check,()=>api('attachment-check',{taskId:crypto.randomUUID()}),
+          {pending:'Starting check…',success:'Check requested'});
+        health(job);
+      }catch(e){notify(e.message);}
+      c.watchBackups();
+      return;
+    }
     const btn=event.target.closest('#settings-backups [data-copy]');
-    if(!btn)return;
-    start(btn.dataset.copy==='create');
+    if(!btn||btn.disabled)return;
+    if(btn.dataset.copy==='manage')return start();
+    if(btn.dataset.copy==='schedule'){
+      clearTimeout(summaryTimer);
+      const version=++summaryVersion;
+      const controls=btn.closest('.copy-actions');
+      btn.disabled=true;
+      controls.querySelector('[data-copy=manage]').disabled=true;
+      try{
+        const data=await api('copy-plan',{toggleOnly:true,enabled:!active(btn)});
+        if(version===summaryVersion&&btn.isConnected&&summary(data))summaryTimer=setTimeout(c.watchBackups,2200);
+      }catch(e){
+        notify(e.message);
+        c.watchBackups();
+      }finally{
+        controls.querySelector('[data-copy=manage]').disabled=false;
+        btn.disabled=false;
+      }
+    }
   });
   function select(label,key,options,value){
     return `<label class="field"><span class="field-label">${label}</span><select id="copy-${key}" aria-label="${label}">${options.map(([v,l])=>
@@ -91,60 +154,63 @@
             <input id="copy-minute" type="number" min="0" max="59" value="${p.minute}" hidden></label>
           <label class="field"><span class="field-label">Copies to keep</span><input id="copy-keep" type="number" min="1" max="100" value="${p.keep}"></label>
         </div>
-        <p class="settings-row-note">Keep 1–100 verified backups. Each includes the files and needs its own disk space. Manual backups stay until you delete them.</p>
+        <p class="settings-row-note">Keep 1–100 automatic backups. Manual backups stay until you delete them.</p>
       </div>
-      ${row('Sync to cloud storage','Coming soon',switchButton('Sync to cloud storage',false,'disabled'))}
-      <button class="btn btn-primary" type="button" data-copy="save">Save schedule</button>`;
+      <div class="copy-save"><p class="settings-row-note" data-next></p>
+        <button class="btn btn-primary" type="button" data-copy="save">Save schedule</button></div>`;
   }
-  function item(i){
+  function item(i,createdAt){
     const ready=i.status==='ready',pending=i.status==='queued';
-    const stamp=date(i.created);
+    const stamp=createdAt.format(new Date(i.created));
     const action=(key,label)=>`<button class="icon-button" data-copy="${key}" type="button"
       title="${label}" aria-label="${label} backup from ${stamp}">${icon(key)}</button>`;
-    const note=ready?`${size(i.bytes)} · ${i.entries.toLocaleString()} records · ${i.receipts.toLocaleString()} ${i.verified?'files':'links'}`:
-      'Backup failed. '+(problems[i.failure]||'Check the backup logs and try again.')+(i.requestId?' Reference '+esc(i.requestId.slice(0,8)):'');
-    return `<article data-archive="${i.id}">
-      <div class="copy-info">
-        <div class="copy-heading"><strong>${stamp}</strong><span>${i.verified?'Verified':ready?'Legacy':''}${ready?' · ':''}${i.automatic?'Automatic':'Manual'}</span></div>
-        ${pending?progressCard(i):'<div class="settings-row-note">'+note+'</div>'}
-      </div>
-      ${pending?'':`<div class="copy-tools">${ready?action('download','Download')+action('restore','Restore'):''}${action('delete','Delete')}</div>`}
+    if(pending)return `<article data-archive="${i.id}">${progressCard(i)}</article>`;
+    if(!ready)return `<article data-archive="${i.id}" class="copy-failed">
+      <div><strong>Backup failed · ${stamp}</strong><div class="settings-row-note">${problems[i.failure]||'Check the backup logs and try again.'}
+        ${i.requestId?' Reference '+esc(i.requestId.slice(0,8)):''}</div></div>
+      <div class="copy-tools">${action('delete','Delete')}</div></article>`;
+    const detail=(i.automatic?'Automatic':'Manual')+' · '+i.entries.toLocaleString()+' records · '+i.receipts.toLocaleString()+(i.verified?' files':' links');
+    return `<article data-archive="${i.id}" class="copy-row" aria-label="${esc(i.filename)}, ${detail}">
+      <strong title="${detail}"><span class="copy-mark" role="img" aria-label="${i.verified?'Verified':'Legacy'}" title="${i.verified?'Verified':'Legacy backup'}">${icon(i.verified?'check':'clock')}</span>${esc(i.filename)}</strong>
+      <span class="copy-size">${size(i.bytes)}</span>
+      <time datetime="${i.created}" title="${esc(createdAt.resolvedOptions().timeZone)}">${stamp}</time>
+      <div class="copy-tools">${action('restore','Restore')+action('download','Download')+action('delete','Delete')}</div>
     </article>`;
   }
   // Let the browser stream a large response directly to disk.
-  async function download(id,include){
-    const {path}=await api('copy-download',{id,include});
+  async function download(item,include){
+    const {path}=await api('copy-download',{id:item.id,include});
     const a=document.createElement('a');
     a.href='/cloud-api/'+path;
-    a.download='Centlet.zip';a.click();
+    a.download=item.filename;a.click();
   }
   function requestBackup(button){
     return c.withSaveButton(button,()=>c.backupAction(()=>api('copy-new')),
       {pending:'Requesting backup…',success:'Backup requested'});
   }
-  async function start(make,tab='saved'){
+  async function start(tab='saved'){
     const button=document.querySelector('#settings-backups .copy-actions');
     if(!button||button.inert)return;
     clearTimeout(summaryTimer);summaryVersion++;
     button.inert=true;
     try{
-      if(make)await requestBackup(button.querySelector('[data-copy=create]'));
       const data=await api('copy-list');
       if(!button.isConnected||c.locked||document.querySelector('#dialog-root dialog[open]'))return;
       dialog('Backup manager',`<div class="copies">
-        <div class="segmented"><button data-copy="saved" class="active" aria-pressed="true">Saved</button><button data-copy="automatic" aria-pressed="false">Automatic</button></div>
+        <div class="segmented" role="group" aria-label="Backup manager"><button data-copy="saved" class="active" aria-pressed="true">Backup list</button><button data-copy="automatic" aria-pressed="false">Settings</button></div>
         <div data-saved><div data-legacy hidden>${include()}<p class="settings-row-note">For older two-part ZIPs, extract the archive and restore database.zip with the matching uploads folder.</p></div>
-          <div class="copy-buttons">${create()}
+          <div class="copy-buttons">
+            ${c.settingsAction('refresh','Refresh backup list',{'data-copy':'refresh'})}
             <button type="button" class="btn" data-copy="upload">Restore from file</button>
+            ${create()}
             <input type="file" accept=".zip,.json,application/zip,application/json" hidden>
           </div>
-          <div class="copy-heading"><strong data-count></strong><button type="button" class="text-link" data-copy="refresh">Refresh</button></div>
           <div class="copy-list"></div>
-          <p class="settings-row-note">Restore a verified ZIP directly, up to 16 GiB. Downloads include the keys to open the files. Keep them private.</p>
+          <p class="settings-row-note">Restore a verified ZIP up to 16 GiB. Keep downloads private.</p>
         </div>
-        <div data-automatic hidden>${schedule(data)}<p class="settings-row-note" data-next></p></div>
-        <div role="status" aria-live="polite" class="copy-status"></div>
-      </div>`,el=>bind(el,data,tab));
+        <div data-automatic hidden>${schedule(data)}</div>
+      </div><div role="status" aria-live="polite" class="copy-status"></div>
+      <button type="button" class="btn btn-small" data-restore-logout hidden>Sign out</button>`,el=>bind(el,data,tab));
     }catch(e){notify(e.message);}
     finally{button.inert=false;c.watchBackups();}
   }
@@ -164,15 +230,18 @@
     function paint(result){
       data=result;
       find('[data-legacy]').hidden=!data.items.some(i=>i.status==='ready'&&!i.verified);
-      find('[data-count]').textContent='Saved copies ('+data.items.length+')';
       const list=find('.copy-list'),focused=document.activeElement;
       const previous=focused?.closest('[data-archive]')?.dataset.archive,key=focused?.dataset.copy;
       const scroll=list.scrollTop;
-      list.innerHTML=data.items.map(item).join('')||'<p class="settings-row-note">Your first backup will appear here.</p>';
+      const createdAt=new Intl.DateTimeFormat('en-GB',{...dateOptions,timeZone:data.zone,hour:'2-digit',second:'2-digit'});
+      const header=data.items.some(i=>i.status==='ready')?`<div class="copy-row copy-head">
+        <span>Backup name</span><span>File size</span><span title="${esc(data.zone)}">Created at</span><span>Actions</span></div>`:'';
+      list.innerHTML=header+data.items.map(i=>item(i,createdAt)).join('')||'<p class="copy-empty">Your first backup will appear here.</p>';
       list.scrollTop=scroll;
       if(previous&&key)list.querySelector('[data-archive="'+previous+'"] [data-copy="'+key+'"]')?.focus({preventScroll:true});
       summary(data);
-      find('[data-next]').textContent=data.next?'Next backup · '+new Date(data.next).toLocaleString('en',dateOptions)+' (device time)':'';
+      find('[data-next]').textContent=data.next?'Next backup · '+new Date(data.next).toLocaleString('en-GB',{...dateOptions,timeZone:data.zone}):'';
+      find('[data-next]').hidden=!active(btn('enabled'));
       btn('create').disabled=data.items.some(i=>i.status==='queued');
       clearTimeout(timer);
       if(btn('create').disabled)timer=setTimeout(poll,1800);
@@ -214,12 +283,17 @@
       }
     }
     async function restore(item,local){
-      const source=local?'“'+local.name+'”':'the backup from '+date(item.created);
+      const source=local?'“'+local.name+'”':item.filename;
       if(!await ask({title:'Restore backup?',action:'Restore',
         message:'This replaces your records, attachments and preferences with '+source+'.',
         detail:'Back up your current records first. Verified ZIPs include attachments. Older backups still need the original uploads folder.'}))return;
       await c.backupAction(async rev=>{
-        let id=item?.id;
+        let id=item?.id,submitted=false;
+        const taskId=crypto.randomUUID();
+        const close=find('[data-close]'),logout=find('[data-restore-logout]');
+        close.hidden=true;
+        el.dataset.saving='';
+        find('.copies').hidden=true;
         try{
           if(local){
             id=(await api('copy-start',{size:local.size})).id;
@@ -230,16 +304,27 @@
             }
           }
           status.textContent='Checking and restoring your backup…';
-          try{await api('copy-restore',{id,rev,confirm:true});}
-          catch(error){
-            if(error.name==='TimeoutError'||error instanceof TypeError)
-              throw Error('Restore could not be confirmed. Reconnect and check your records and backup logs before retrying.');
-            throw error;
+          submitted=true;
+          try{
+            await api('copy-restore',{id,rev,confirm:true,taskId});
+            c.user.restoring=true;
           }
-          c.reload(true);
+          catch(error){
+            if(error.status&&error.status<500)throw error;
+            status.textContent='Checking whether the restore started…';
+          }
+          logout.onclick=c.logout;
+          logout.hidden=false;
+          await c.trackRestore(status,taskId);
         }catch(e){
-          if(local&&id)await api('copy-delete',{id}).catch(()=>{});
+          if(local&&id&&!submitted)await api('copy-delete',{id}).catch(()=>{});
           throw e;
+        }finally{
+          delete c.user.restoring;
+          close.hidden=false;
+          logout.hidden=true;
+          delete el.dataset.saving;
+          if(find('.copies'))find('.copies').hidden=false;
         }
       });
     }
@@ -254,11 +339,12 @@
       const key=button.dataset.copy;
       const id=button.closest('[data-archive]')?.dataset.archive;
       const item=data.items.find(i=>i.id===id);
-      if(key==='download')return run(()=>download(id,active(btn('include'))));
+      if(key==='download')return run(()=>download(item,active(btn('include'))));
       if(key==='upload')return file.click();
       if(['include','enabled'].includes(key)){
         change(button);
         find('.copy-options').hidden=!active(btn('enabled'));
+        find('[data-next]').hidden=!active(btn('enabled'));
         return;
       }
       if(key==='automatic'||key==='saved')return selectTab(key);
@@ -267,14 +353,15 @@
         if(key==='save'){
           const frequency=find('#copy-frequency').value;
           const [hour,minute]=find('#copy-time').value.split(':').map(Number);
-          const plan={enabled:active(btn('enabled')),frequency,hour:frequency==='hourly'?0:hour,
-            minute:frequency==='hourly'?find('#copy-minute').valueAsNumber:minute,keep:find('#copy-keep').valueAsNumber};
+          const plan=active(btn('enabled'))?{enabled:true,frequency,hour:frequency==='hourly'?0:hour,
+            minute:frequency==='hourly'?find('#copy-minute').valueAsNumber:minute,keep:find('#copy-keep').valueAsNumber}:
+            {toggleOnly:true,enabled:false};
           paint(await c.withSaveButton(button,()=>api('copy-plan',plan)));
           status.textContent='Schedule saved.';return;
         }
         if(key==='create')await requestBackup(button);
         if(key==='delete'){
-          if(!await ask({title:'Delete backup?',message:'This permanently deletes the backup from '+date(item.created)+'.',
+          if(!await ask({title:'Delete backup?',message:'This permanently deletes '+item.filename+'.',
             detail:'Your current records, attachments and other backups will stay unchanged.'}))return;
           await api('copy-delete',{id});
         }

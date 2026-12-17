@@ -129,6 +129,11 @@ async function applySchema(db,role,singleLogin){
       locator text NOT NULL, wrapped_key bytea NOT NULL, PRIMARY KEY(user_id,id));
     ALTER TABLE files ADD COLUMN IF NOT EXISTS locator text;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS wrapped_key bytea;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS thumbnail bytea;
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS last_restore jsonb;
+    ALTER TABLE preferences ADD COLUMN IF NOT EXISTS last_check jsonb;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS maintenance text;
+    CREATE INDEX IF NOT EXISTS pending_maintenance ON users(id) WHERE maintenance IS NOT NULL;
     CREATE INDEX IF NOT EXISTS object_lookup ON files(user_id,locator);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS copy_due timestamptz;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS copy_pending boolean NOT NULL DEFAULT false;

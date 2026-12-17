@@ -32,6 +32,50 @@ window.CentletReceipts = (() => {
     }
     return window.CentletCloud.download(file.key);
   }
+  // Decode one photo at a time. An unsupported format may still be stored
+  // and downloaded, even if this browser can't make a small preview of it.
+  const thumbnails=new WeakMap();
+  let decoding=Promise.resolve();
+  function miniature(source){
+    if(!source.type.startsWith('image/'))return;
+    if(thumbnails.has(source))return thumbnails.get(source);
+    decoding=decoding.then(async()=>{
+      const image=await createImageBitmap(source);
+      try{
+        const canvas=document.createElement('canvas');
+        const scale=Math.min(1,96/Math.max(image.width,image.height));
+        canvas.width=Math.max(1,Math.round(image.width*scale));
+        canvas.height=Math.max(1,Math.round(image.height*scale));
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#fff';
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(image,0,0,canvas.width,canvas.height);
+        const data=canvas.toDataURL('image/jpeg',0.74).split(',')[1];
+        if(data.length<=16384)return data;
+      }finally{image.close();}
+    }).catch(()=>undefined);
+    thumbnails.set(source,decoding);
+    return decoding;
+  }
+  // Never share an original across dialogs, revisions or accounts. Reuse
+  // in-flight reads and evict rejected promises so Retry really retries.
+  function loader(legacy=new Set()){
+    const cache=new Map();
+    return file=>{
+      if(!file.key||file.blob||file.data)return blob(file);
+      const c=window.CentletCloud,rev=c.user.rev;
+      const key=rev+':'+file.key;
+      if(!cache.has(key)){
+        cache.set(key,blob(file).then(source=>{
+          if(legacy.delete(file.key)&&source.type.startsWith('image/')){
+            miniature(source).then(thumbnail=>thumbnail&&c.api('cache-preview',{key:file.key,rev,thumbnail})).catch(()=>{});
+          }
+          return source;
+        }).catch(e=>{cache.delete(key);throw e;}));
+      }
+      return cache.get(key);
+    };
+  }
   // All attachment owners share one traversal for backups, restore and cleanup.
   const owners = state => [...state.transactions, ...state.subscriptions, ...state.debts,
     ...state.debts.flatMap(debt=>debt.payments)];
@@ -47,7 +91,7 @@ window.CentletReceipts = (() => {
       if(item.key && !item.data && !item.blob) {refs.push(item);continue;}
       const source = await blob(item);
       const key = window.CentletStore.id();
-      additions.push({key,source});
+      additions.push({key,source,thumbnail:await miniature(source)});
       refs.push({key,name:item.name,type:item.type,size:source.size});
     }
     return window.CentletCloud.commit(additions,()=>save(refs),progress);
@@ -79,6 +123,13 @@ window.CentletReceipts = (() => {
     const drop = input?.closest('.file-picker');
     const error = message => {if(list.isConnected) dialog.querySelector('.form-error').textContent=message;};
     const urls = new Set();
+    const legacy=new Set();
+    const load=loader(legacy);
+    const keys=files.filter(f=>f.key&&f.type.startsWith('image/')).map(f=>f.key);
+    const previews=keys.length?window.CentletCloud.api('file-previews',{keys}).then(({previews})=>{
+      for(const key of keys)if(previews[key]===null)legacy.add(key);
+      return previews;
+    }).catch(()=>null):null;
     const cleanup = () => {urls.forEach(u=>URL.revokeObjectURL(u));urls.clear();};
     const release = () => {
       cleanup();
@@ -113,8 +164,10 @@ window.CentletReceipts = (() => {
       list.querySelectorAll('.thumb').forEach(async (node,i)=>{
         if(!files[i].type.startsWith('image/')) return;
         try {
-          const source = await blob(files[i]);
-          if(!node.isConnected) return;
+          const file=files[i];
+          const data=file.key?(await previews)?.[file.key]:await miniature(await blob(file));
+          if(!data||!node.isConnected)return;
+          const source=new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:'image/jpeg'});
           const img = new Image();
           img.alt = '';
           img.onload = () => node.replaceChildren(img);
@@ -161,21 +214,21 @@ window.CentletReceipts = (() => {
       error('');
       const file=files[Number(b.dataset.view ?? b.dataset.get)];
       try {
-        if('view' in b.dataset)return preview(files,Number(b.dataset.view));
-        const url=URL.createObjectURL(await blob(file));
+        if('view' in b.dataset)return preview(files,Number(b.dataset.view),load);
+        const url=URL.createObjectURL(await load(file));
         const a=document.createElement('a');
         a.href=url;
         a.download=downloadName(file);
         a.click();
         setTimeout(()=>URL.revokeObjectURL(url),60000);
-      } catch(e) {error(e.status===404?'File not available. Copy it back into the uploads folder and try again.':'Could not open this file. Check your connection.');}
+      } catch(e) {error(e.status===404?'File unavailable. Check attachments in Backup & restore.':'Could not open this file. Check your connection.');}
     };
     draw();
     return files;
   }
-  function preview(files,index){
+  function preview(files,index,load=loader()){
     const names=files.map(downloadName);
-    return window.CentletViewer({index,names,load:async ({index:i})=>({name:names[i],source:await blob(files[i])})});
+    return window.CentletViewer({index,names,load:async ({index:i})=>({name:names[i],source:await load(files[i])})});
   }
   return {field,summary,bind,commit,restore,validAttachments,preview};
 })();

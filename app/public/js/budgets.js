@@ -108,8 +108,10 @@
         <strong style="--digits:${Math.max(6,(pct||number(spent)).length)}">${esc(pct||number(spent))}</strong>
         ${limit?'':`<small>${esc(state().currency)}</small>`}</div></div>`;
     }
-    function button(limit,label){
+    function button(limit,label,settings=false){
       const title=(limit?'Edit ':'Set ')+label;
+      if(settings)return window.CentletCloud.settingsAction(limit?'edit':'plus',title,
+        {className:'budget-edit','aria-haspopup':'dialog','data-budget-id':''});
       return `<button type="button" class="budget-edit" aria-haspopup="dialog" aria-label="${title}" title="${title}" data-budget-id="">${icon(limit?'edit':'plus')}</button>`;
     }
     function settings(){
@@ -120,7 +122,7 @@
         <label class="switch"><input id="setting-budget" type="checkbox" aria-label="Track budget" ${on?'checked':''}><span></span></label></div>
         ${on?`<div class="settings-row"><div><div class="settings-row-title">Monthly budget</div>
           <div class="settings-row-note">${monthName(currentMonth())} · ${limit?money(limit):'Optional'}</div></div>
-          ${button(limit,'monthly budget')}</div>`:''}`;
+          ${button(limit,'monthly budget',true)}</div>`:''}`;
     }
     function summary(report,limit){
       const metric=(glyph,label,value,action='')=>`<div class="metric"><span>${icon(glyph)}${label}${action}</span>

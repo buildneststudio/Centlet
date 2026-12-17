@@ -185,7 +185,21 @@ async function main(){
   const uploaded=await other('copy-start',{size:bytes.length});
   for(let offset=0;offset<bytes.length;offset+=1048576)
     await other('copy-part',{id:uploaded.id,offset,bytes:bytes.subarray(offset,offset+1048576)});
-  await other('copy-restore',{id:uploaded.id,rev:1,confirm:true});
+  const taskId=randomUUID();
+  const restoreStart=Date.now();
+  const job=await other('copy-restore',{id:uploaded.id,rev:1,confirm:true,taskId});
+  assert.equal(job.status,'queued');
+  assert.equal((await api('copy-progress')).restore,null);
+  const finished=await wait(async()=>{
+    const {restore}=await other('copy-progress');
+    assert.equal(restore.taskId,taskId);
+    if(restore.status==='failed')throw Error('Restore failed '+restore.reason);
+    return restore.status==='done'&&restore;
+  });
+  assert.equal(finished.files,expected.size);
+  assert.equal((await other('copy-list')).restore.taskId,taskId);
+  console.log('Worker restore including queue and polling',Date.now()-restoreStart,'ms');
+  await other('copy-restore',{id:uploaded.id,rev:1,confirm:true,taskId},404);
   assert.equal((await other('backup')).ledger.transactions.length,rows*120);
   for(const [key,hash] of expected){
     assert.equal(sha(Buffer.from((await other('file',{key})).bytes,'base64')),hash);
@@ -193,7 +207,7 @@ async function main(){
   console.log('Complete backup, download, cross-account upload, restore and verify',expected.size,'files',bytes.length,'bytes',Date.now()-start,'ms');
   const marker='/storage/uploads/centlet.storage-id';
   await fs.rename(marker,marker+'.qa');
-  try{await api('copy-new',{},503);await api('export-data',{rev:1,include:true,year:''},503);}
+  try{await api('copy-new',{},503);await api('export-data',{rev:1,include:true,year:''},503);await api('attachment-check',{taskId:randomUUID()},503);}
   finally{await fs.rename(marker+'.qa',marker);}
   const file=await transaction(async q=>{
     await scope(q,uid);
@@ -201,7 +215,23 @@ async function main(){
     return require('./server/attachments').filename(uid,r.locator);
   });
   await fs.rename(file,file+'.qa');
+  const checkFiles=async skipped=>{
+    const taskId=randomUUID();
+    await api('attachment-check',{taskId});
+    const result=await wait(async()=>{
+      const {check}=await api('copy-progress');
+      assert.equal(check.taskId,taskId);
+      assert.notEqual(check.status,'failed');
+      return check.status==='done'&&check;
+    });
+    assert.equal(result.files,expected.size);
+    assert.equal(result.skipped,skipped);
+    assert.ok(!JSON.stringify(result).includes('/storage'));
+    assert.equal((await other('copy-progress')).check,null);
+    assert.equal((await api('backup')).rev,1);
+  };
   try{
+    await checkFiles(1);
     const job=await api('copy-new');
     const result=await wait(async()=>{
       const list=await api('copy-list');
@@ -211,6 +241,14 @@ async function main(){
     assert.equal(result.status,'failed');assert.equal(result.verified,false);
     assert.equal(result.failure,'ATTACHMENT');assert.ok(result.requestId);
   }finally{await fs.rename(file+'.qa',file);}
+  await checkFiles(0);
+  const broken=await other('copy-start',{size:128});
+  await other('copy-part',{id:broken.id,offset:0,bytes:Buffer.alloc(128)});
+  await other('copy-restore',{id:broken.id,rev:2,confirm:true,taskId:randomUUID()});
+  await wait(async()=> (await other('copy-progress')).restore.status==='failed');
+  assert.equal((await other('backup')).rev,2);
+  assert.equal((await other('backup')).ledger.transactions.length,rows*120);
+  console.log('Scoped file checks, recovery, and rollback on invalid restore passed');
   const {api:importer}=await account(blank);
   let rev=1;
   for(const [kind,values] of [

@@ -101,7 +101,8 @@
         confirmed=true;
         button.dataset.savePhase='saved';
         live.textContent=success;
-        await new Promise(resolve=>setTimeout(resolve,300));
+        if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          await new Promise(resolve=>setTimeout(resolve,160));
       }
       return result;
     }finally{
@@ -367,24 +368,26 @@
         c.reload(true);
       },{},button('logout','Sign out instead'));return;
     }
+    if(user.restoring){
+      const form=show('Restoring backup','','<div role="status" data-restore></div>','Sign out',()=>c.logout());
+      try{await c.trackRestore(form.querySelector('[data-restore]'));}
+      catch(e){show('Restore stopped',esc(e.message),'','Open Centlet',()=>c.reload());}
+      return;
+    }
     // A delayed initial response must still belong to this browser session.
     const status=await api('poll');
     if(status.locked)return c.reload();
     // The validated account preference supersedes the tab's paint hint.
     c.setAppearance(user.ledger?.theme);
     test=c.user.test;
-    const modules=names=>Promise.all(names.map(f=>script('/js/'+f+'.js')));
-    await modules(['store','motion','pickers']);
-    if(!c.user.ready)return security();
+    if(!c.user.ready){
+      await Promise.all(['store','motion','pickers'].map(f=>script('/js/'+f+'.js')));
+      return security();
+    }
     closeWelcome();
     root.remove();
     c.monitor();
-    await modules(['history','reports','budgets','insights','monthly','ledger-views','viewer','report-reader','report-pdf','diagnostics','receipts','reminders','warranty-data','warranties']);
-    await script('/js/settings.js');
-    await script('/js/copies.js');
-    await script('/js/transfer-data.js');
-    await script('/js/transfers.js');
-    await script('/js/app.js');
+    await script('/js/workspace.js');
   }
   function loadError(){
     if(!root.isConnected)document.body.append(root);

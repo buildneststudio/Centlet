@@ -212,10 +212,10 @@ async function* lines(zip,entry){
   }
   check(!length);
 }
-async function readRecords(zip,entry,q,uid,refs){
+async function readRecords(zip,entry,q,uid,refs,progress,total){
   const init=fn=>Object.fromEntries(kinds.map(k=>[k,fn()]));
   const batch=init(()=>[]),positions=init(()=>0),budgetKeys=new Set();
-  let bytes=0,count=0;
+  let bytes=0,count=0,completed=0;
   async function flush(){
     if(!count)return;
     validate(batch,refs,true,budgetKeys);
@@ -230,6 +230,7 @@ async function readRecords(zip,entry,q,uid,refs){
     }
     await q(`INSERT INTO records(user_id,kind,id,position,body,fingerprint,audit_state,warranty_due) SELECT $1,r.* FROM jsonb_to_recordset($2)
       AS r(kind text,id text,position int,body text,fingerprint text,audit_state text,warranty_due text)`,[uid,JSON.stringify(insert)]);
+    await progress('records',completed+=count,total);
     bytes=count=0;
   }
   for await(const pair of lines(zip,entry)){
@@ -243,7 +244,7 @@ async function readRecords(zip,entry,q,uid,refs){
   return Object.values(positions).reduce((count,n)=>count+n,0);
 }
 
-async function restore(q,uid,copy,p){
+async function restore(q,uid,copy,p,progress=async()=>{}){
   const zip=await new Promise((resolve,reject)=>yauzl.fromRandomAccessReader(new ArchiveReader(uid,copy),Number(copy.bytes),
     {lazyEntries:true,autoClose:false,strictFileNames:true},(err,z)=>err?reject(err):resolve(z)));
   const refs=new Map();
@@ -271,14 +272,18 @@ async function restore(q,uid,copy,p){
     check(data.fileName==='records.ndjson');
     await q("SET LOCAL statement_timeout='120s'");
     await q("SET LOCAL idle_in_transaction_session_timeout='2min'");
+    const total=Number(copy.entries)||0;
+    await progress('records',0,total);
     await q('DELETE FROM records WHERE user_id=$1',[uid]);
     await q('DELETE FROM files WHERE user_id=$1',[uid]);
-    const records=await readRecords(zip,data,q,uid,refs);
+    const records=await readRecords(zip,data,q,uid,refs,progress,total);
     check(refs.size===info.attachments);
     if(refs.size){
+      await progress('files',0,info.attachments);
       const index=await next();
       check(index?.fileName==='attachments.ndjson');
       const pending=[];
+      let completed=0;
       let group=[];
       async function insert(){
         if(!group.length)return;
@@ -294,21 +299,39 @@ async function restore(q,uid,copy,p){
         if(info.version===4)pending.push({id,mime:refs.get(id),locator,key:Buffer.from(key,'hex')});
         else group.push({id,mime:refs.get(id),locator,wrapped_key:objects.wrap(uid,id,locator,Buffer.from(key,'hex'))});
         refs.delete(id);
+        if(info.version===3)await progress('files',++completed,info.attachments);
         if(group.length===256)await insert();
+      }
+      // Parallelize small independent disk operations, keeping large files
+      // serial. Always drain the batch before allowing transaction rollback.
+      const batch=[];
+      async function recover(){
+        const results=await Promise.allSettled(batch.splice(0).map(async({id,mime,locator,key,sealed})=>
+          ({mime,...await objects.recover(q,uid,id,locator,key,sealed,mime)})));
+        for(const result of results){
+          if(result.status==='rejected')throw result.reason;
+          group.push(result.value);
+          if(group.length===256)await insert();
+        }
+        await progress('files',completed+=results.length,info.attachments);
       }
       for(const {id,mime,locator,key} of pending){
         const entry=await next();
         check(entry?.fileName==='attachments/'+objects.relative(locator)&&entry.compressionMethod===0);
+        const large=entry.uncompressedSize>PART/2;
+        if(large&&batch.length)await recover();
         const sealed=await buffer(zip,entry,10*PART+28);
-        group.push({mime,...await objects.recover(q,uid,id,locator,key,sealed,mime)});
-        if(group.length===256)await insert();
+        batch.push({id,locator,key,mime,sealed});
+        if(large||batch.length===4)await recover();
       }
+      if(batch.length)await recover();
       await insert();
     }
     check(!refs.size&&!(await next()));
+    await progress('commit');
     await storage.guard();
     // Keep delivery consent and the connected bot on the destination account.
-    await q(`UPDATE preferences SET settings=$2,messages=$3,rev=rev+1 WHERE user_id=$1`,
+    await q(`UPDATE preferences SET settings=$2,messages=$3,rev=rev+1,last_check=NULL WHERE user_id=$1`,
       [uid,settings,{...p.messages,zone:messages.zone,lead:messages.lead}]);
     return {records,files:info.attachments};
   }finally{zip.close();}

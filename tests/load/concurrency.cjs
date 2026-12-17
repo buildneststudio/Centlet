@@ -152,6 +152,9 @@ async function steadyLoad(){
   await wave('end-sessions',async a=>check((await call(a.ctx,'logout')).signedOut));
 }
 async function main(){
+  // This standalone process does not inherit the web worker's storage ID.
+  // Resolve it before the first wave occupies every database connection.
+  await require('./server/storage').guard();
   // Every ledger uses identical row IDs and attachment IDs but distinct contents.
   await wave('provision',a=>transaction(async q=>{
     await q('INSERT INTO users(id,email,username,pass) VALUES($1,$2,$3,$4)',[a.id,a.email,a.name,'disabled-test-fixture']);
@@ -177,7 +180,11 @@ async function main(){
     a.ledger.transactions[2].description='Updated '+a.i;
     a.ledger.debts[0].payments[0].amount+=11;
     a.ledger.subscriptions[0].paused=true;
-    await save(a);
+    const edit=(kind,record)=>({kind,id:record.id,create:false,record});
+    const edits=[edit('transactions',a.ledger.transactions[1]),edit('transactions',a.ledger.transactions[2]),
+      edit('debts',a.ledger.debts[0]),edit('subscriptions',a.ledger.subscriptions[0])];
+    const result=await call(a.ctx,'save',{changes:{edits},files:[],rev:a.rev});
+    check(result.rev===a.rev+1);a.rev=result.rev;
   });
   await wave('delete',async a=>{a.ledger.transactions.splice(3,4);await save(a);});
   // Mix operations across accounts with different completion times.
@@ -193,7 +200,9 @@ async function main(){
   // Two simultaneous versions of the same account. Exactly one must commit.
   await wave('simultaneous-edits',async a=>{
     const copy=structuredClone(a.ledger);copy.transactions[0].amount+=98;
-    const results=await Promise.allSettled([a.ledger,copy].map(ledger=>call(a.ctx,'save',{ledger,files:[],rev:a.rev})));
+    const record=copy.transactions[0];
+    const changes={edits:[{kind:'transactions',id:record.id,create:false,record}]};
+    const results=await Promise.allSettled([{ledger:a.ledger},{changes}].map(change=>call(a.ctx,'save',{...change,files:[],rev:a.rev})));
     check(results.filter(r=>r.status==='fulfilled').length===1&&results.filter(r=>r.reason?.status===409).length===1);
     a.rev++;if(results[1].status==='fulfilled')a.ledger=copy;
   },fixtures.slice(0,250));

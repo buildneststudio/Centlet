@@ -100,7 +100,9 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 #reminder-zone-trigger span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .reminders .setting-icon,.reminders .setting-icon>div {min-width:0;overflow-wrap:anywhere}
 .reminders .setting-icon svg,.reminders .channel-controls {flex-shrink:0}
-.copy-actions,.copy-buttons {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 12px}
+.copy-actions {flex-flow:row nowrap;align-items:center;gap:10px}
+.copy-actions .switch:disabled {opacity:.55;cursor:wait}
+#settings-backups .settings-row-note:has(> :empty:only-child) {display:none}
 .transfer-actions,.transfer-picker {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .transfer-actions .btn {flex:auto}
 .transfer-templates {display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
@@ -115,14 +117,27 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .transfer-entry {display:flex;align-items:baseline;gap:14px;justify-content:space-between;font-variant-numeric:tabular-nums;border-top:1px solid var(--border);padding-top:8px;margin-top:8px}
 .transfer-entry span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .transfer-entry strong {flex:none}
-.copies .segmented {display:flex;width:100%;margin:0 0 6px}
-.copies .segmented button {flex:1;padding:7px 9px;font-size:14px}
-.copies .settings-row,.copies .copy-heading {align-items:center}
-.copies .copy-heading {display:flex;justify-content:space-between;gap:6px;font-size:14px}
-.copy-heading span {border-radius:14px;padding:4px 8px;background:var(--blue-soft);color:var(--blue);font-size:11px;font-weight:600}
-.copy-list {max-height:min(35dvh,310px);overflow:auto;overscroll-behavior:contain}
-.copy-list article {display:flex;align-items:center;gap:8px;padding:10px 3px 10px 0;border-top:1px solid var(--border)}
-.copy-info {flex:1;min-width:0}
+@media(min-width:721px){
+  #dialog-root dialog:has(.copies) {width:min(850px,calc(100% - 48px))}
+}
+.copies .segmented {width:min(100%,264px)}
+.copies .segmented button {padding:7px 9px;font-size:14px}
+.copies .settings-row {align-items:center}
+.copy-buttons {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin:14px 0}
+.copy-buttons .btn:not(.action-glyph) {gap:5px;min-height:40px;padding-inline:16px;font-size:14px;border-radius:16px}
+.copy-buttons .icon {width:17px;height:17px}
+.copy-list {max-height:min(47dvh,470px);overflow:auto;overscroll-behavior:contain;scroll-padding-top:38px}
+.copy-row {display:grid;align-items:center;grid-template-columns:minmax(220px,1.45fr) minmax(86px,.65fr) minmax(158px,1fr) 118px;gap:12px;
+  padding:7px 10px;font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.copy-row strong {display:flex;align-items:center;gap:7px;font-weight:620;color:var(--text);overflow-wrap:anywhere}
+.copy-mark {display:inline-flex;color:var(--green);flex:none}
+.copy-mark[aria-label=Legacy] {color:var(--muted)}
+.copy-mark .icon {width:16px;height:16px;stroke-width:2.3}
+.copy-head {position:sticky;top:0;z-index:1;background:var(--soft);font-size:13px;font-weight:600;border-radius:10px;padding-block:10px}
+.copy-head>span:last-child {text-align:center}
+.copy-list article+article {border-top:1px solid var(--hair)}
+.copy-empty {margin:0;text-align:center;padding:36px 10px;border-block:1px solid var(--hair);font-size:14px;color:var(--muted)}
+.copy-failed {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 6px;font-size:14px}
 .copy-progress {width:100%;margin:10px 0 4px;font-size:14px;font-variant-numeric:tabular-nums}
 .copy-progress > div:first-child {display:flex;justify-content:space-between;gap:8px}
 .copy-progress span {color:var(--blue);font-weight:650}
@@ -132,51 +147,61 @@ button.switch[aria-checked=true] span:before {transform:translateX(18px)}
 .copy-progress progress::-moz-progress-bar {background:var(--blue);border-radius:7px}
 .copy-progress progress:indeterminate {background:var(--blue-soft)}
 [data-copy-summary]:not(:empty) {margin-block:12px}
-.copy-info .copy-heading {justify-content:flex-start;flex-wrap:wrap;gap:4px 8px}
-.copy-info .copy-heading span {padding:3px 7px}
-.copy-info .settings-row-note {margin-top:2px}
-.copy-tools {display:flex;flex:none;gap:2px}
-.copy-tools .icon-button {width:36px;height:36px;border-radius:11px;color:var(--blue);outline-offset:-2px}
+.copy-tools {display:flex;flex:none;gap:2px;justify-content:center}
+.copy-tools .icon-button {width:38px;height:38px;border-radius:12px;color:var(--blue);outline-offset:-2px}
 .copy-tools .icon {width:18px;height:18px}
 .copy-tools [data-copy=delete] {color:#c83243}
 [data-theme=dark] .copy-tools [data-copy=delete] {color:#ff929b}
 .copy-tools .icon-button:is(:hover,:focus-visible) {background:var(--blue-soft)}
 .copy-tools [data-copy=delete]:is(:hover,:focus-visible) {background:#f443531a}
-@media(pointer:coarse){
-  .copy-list {max-height:min(35dvh,325px)}
-  .copy-tools .icon-button {width:clamp(36px,10.5vw,44px);height:44px}
-}
-.copy-buttons .btn,.copy-actions .btn {gap:5px;padding-inline:13px;font-size:14px}
-.copy-buttons .icon,.copy-actions .icon {width:16px;height:16px}
-.copies .copy-options {display:grid;gap:9px;margin:3px 0 14px}
-.copy-options .settings-row {padding:10px 0 0}
+.copies .copy-options {display:grid;gap:12px;margin:3px 0 18px}
 .copies .field,.transfer-form .field {display:block;margin:0;border:none;padding:0;background:none;min-width:0}
 .transfer-form .settings-row-note {font-size:13px}
 .transfer-picker .btn {gap:6px;min-height:44px;border-radius:14px}
 .transfer-form .text-link {min-height:32px}
 .transfer-form .form-actions button {min-height:44px}
-.copy-buttons .btn {flex:1 0 auto;border-radius:14px}
-.copies .btn-primary[data-copy=save] {width:100%;margin-bottom:8px}
-.copies .copy-status:not(:empty) {margin-top:12px;color:var(--blue);font-size:14px;font-weight:550;overflow-wrap:anywhere}
+.copy-save {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.copy-save p {margin:0}
+.copies [data-next]:empty {display:none}
+.copy-save .btn {margin-left:auto}
+.copy-status:not(:empty) {margin-top:12px;color:var(--blue);font-size:14px;font-weight:550;overflow-wrap:anywhere}
+.copy-status .copy-progress {color:var(--text)}
+[data-restore-logout] {margin-top:14px}
+[data-file-health] {border-block:1px solid var(--border)}
+[data-file-health] .settings-row {align-items:center}
+[data-file-health] .btn {white-space:nowrap}
 .copies [inert],.copies button:disabled:not([data-save-phase]) {opacity:.6}
 .copies .copy-list + p {margin-top:12px}
-@media(max-width:480px){
-  .copy-buttons .btn,.copy-actions .btn {padding-inline:10px;font-size:13px}
-  .copy-list article {gap:4px;padding-block:8px}
-  .copy-info {display:flex;align-items:center;flex-wrap:wrap;gap:3px 5px}
-  .copy-info .copy-heading {display:contents}
-  .copy-info .copy-heading strong {flex-basis:100%;letter-spacing:-.015em;text-wrap:balance}
-  .copy-info .copy-heading span {padding:2px 5px}
-  .copy-info .settings-row-note {flex-basis:100%;margin:0;text-wrap:pretty}
-  .copy-tools {gap:0}
-  .copy-buttons {gap:5px}
-  .copy-heading strong {font-size:13px}
-  .copy-options .cloud-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:765px){
+  .copies {position:relative}
+  .copy-buttons {position:absolute;right:0;top:2px;margin:0}
+  .copies .segmented {margin-bottom:18px}
+  .copies .copy-options {grid-template-columns:1fr 2fr}
+  .copy-options p {grid-column:1/-1;margin:0}
+  .copies [data-automatic] .settings-row {border-top:1px solid var(--hair)}
 }
-@media(max-width:360px){
-  .copy-info .copy-heading strong {font-size:12px;letter-spacing:-.025em}
+@media(max-width:764px){
+  .copies .segmented {width:100%}
+  .copy-buttons {gap:6px}
+  .copy-buttons .btn:not(.action-glyph) {flex:1 0 auto;padding-inline:10px;font-size:13px;min-height:44px}
+  .copy-options .cloud-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .copy-save {flex-direction:column-reverse}
+  .copy-save .btn {width:100%}
+  .copy-head {display:none}
+  .copy-row {grid-template-columns:auto 1fr auto;gap:3px 6px;padding:10px 0;font-size:12px}
+  .copy-row strong {grid-column:1/3;font-size:14px;gap:4px;letter-spacing:-.02em}
+  .copy-size::after {content:" ·"}
+  .copy-tools {grid-area:1/3/3/4;gap:0}
+  .copy-tools .icon-button {width:clamp(36px,10.5vw,44px);height:44px}
+  .copy-row time {white-space:normal}
 }
-.copy-location {border-top:1px solid var(--border);padding-top:13px;margin-top:16px;font-size:14px}
+@media(max-width:374px){
+  .copy-row strong {font-size:12px}
+  .copy-row {font-size:11px;column-gap:3px}
+  .copy-buttons .btn:not(.action-glyph) {padding-inline:6px;font-size:12px}
+  .copy-tools .icon-button {width:33px}
+}
+.copy-location {padding-top:13px;font-size:14px}
 .copy-location code,.copies code {display:block;overflow-wrap:anywhere;font-size:12px;background:var(--soft);color:var(--text);margin:8px 0;padding:8px 10px;border-radius:10px;user-select:all}
 
 /* Account diagnostics share the Settings sheet. Each level has one aligned rail. */

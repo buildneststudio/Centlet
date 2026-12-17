@@ -1,0 +1,35 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const queue=require('../../app/server/upload-queue');
+const signal=new AbortController().signal;
+test('Large saves wait for capacity while small edits can still finish',async()=>{
+  const {acquire}=queue({budget:96,small:4});
+  const first=await acquire(51,'A',signal);
+  const order=[];
+  const next=acquire(51,'B',signal).then(release=>{order.push('B');return release;});
+  const last=acquire(49,'C',signal).then(release=>{order.push('C');return release;});
+  (await acquire(4,'D',signal))();
+  assert.deepEqual(order,[]);
+  first();first();
+  const second=await next;
+  assert.deepEqual(order,['B']);
+  second();
+  (await last)();
+  assert.deepEqual(order,['B','C']);
+});
+test('Cancellation, per-user limits, timeouts and oversized requests do not leak slots',async()=>{
+  const {acquire}=queue({budget:10,small:1});
+  const release=await acquire(6,'A',signal);
+  const abort=new AbortController();
+  const next=acquire(6,'B',abort.signal);
+  const last=acquire(4,'B',signal);
+  await assert.rejects(acquire(5,'B',signal),{code:'UPLOAD_BUSY'});
+  abort.abort();
+  await assert.rejects(next,{code:'UPLOAD_CANCELLED'});
+  (await last)();
+  await assert.rejects(acquire(9,'C',signal,5),{code:'UPLOAD_BUSY'});
+  await assert.rejects(acquire(11,'D',signal),{status:503});
+  release();
+  (await acquire(10,'E',signal))();
+});

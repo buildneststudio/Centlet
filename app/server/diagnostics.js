@@ -39,11 +39,14 @@ async function selected(uid,ids,fn){
 }
 // Search only the account's projected events, including compressed files.
 // Retain one page, even if every row in a large log matches.
-async function preview(entry,{offset,newest=false,query='',issues=false}){
+async function preview(entry,{offset,newest=false,query='',issues=false,snapshot=entry.info.count}){
   if(typeof query!=='string'||query.length>80||typeof issues!=='boolean'||typeof newest!=='boolean')fail('Invalid filter.');
   const needle=query.trim().toLowerCase();
   const lines=[];
-  let count=entry.info.count;
+  // A preview request itself appends a request event. Anchor pagination to
+  // the original account-scoped length so later pages can't move underneath it.
+  if(!Number.isSafeInteger(snapshot)||snapshot<0||snapshot>entry.info.count)fail('Refresh this log and try again.',409);
+  let count=snapshot;
   if(!needle&&!issues){
     const take=Math.min(50,count-offset);
     if(take>0)for await(const line of entry.rows(newest?count-offset-take:offset,take))lines.push(JSON.parse(line));
@@ -54,7 +57,7 @@ async function preview(entry,{offset,newest=false,query='',issues=false}){
         return s.includes(needle)||s.replace(/[_-]/g,' ').includes(needle);
       }));
     count=0;
-    for await(const line of entry.rows()){
+    for await(const line of entry.rows(0,snapshot)){
       const row=JSON.parse(line);
       if(!matches(row))continue;
       if(newest&&!offset){
@@ -65,7 +68,7 @@ async function preview(entry,{offset,newest=false,query='',issues=false}){
     }
     if(newest&&offset&&offset<count){
       let n=0;
-      for await(const line of entry.rows()){
+      for await(const line of entry.rows(0,snapshot)){
         const row=JSON.parse(line);
         if(!matches(row))continue;
         if(n>=count-offset-50)lines.push(row);
@@ -73,7 +76,7 @@ async function preview(entry,{offset,newest=false,query='',issues=false}){
       }
     }
   }
-  return {lines:newest?lines.reverse():lines,count};
+  return {lines:newest?lines.reverse():lines,count,snapshot};
 }
 async function action({uid},action,b){
   const logger=logs.instance();

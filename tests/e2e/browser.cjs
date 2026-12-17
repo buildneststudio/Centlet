@@ -431,14 +431,34 @@ async function checkNavigation(p){
   await click(p,'.topbar [data-page=settings]');
   assert(await p.locator('.centlet-license').isVisible()&&(await p.locator('.centlet-license').innerText()).includes('Centlet contributors'),'settings credit');
   await click(p,'[aria-controls=settings-backups]');
-  await click(p,'#settings-backups [data-copy=create]');
+  await click(p,'#settings-backups [data-check-files]');
+  await p.locator('[data-file-health] [role=status]').filter({hasText:/files verified|No attachments/}).waitFor();
+  assert(await get(p,'[data-check-files]').isEnabled(),'verification finishes and releases the check button');
+  assert(!await p.locator('#settings-backups [data-copy=create]').count(),'no one-click backup on the Settings card');
+  const schedule='#settings-backups [data-copy=schedule]';
+  await click(p,schedule);
+  await p.waitForSelector(schedule+'[aria-checked=true]');
+  await p.reload();await ready(p);
+  await p.waitForSelector(schedule+'[aria-checked=true]');
+  await click(p,schedule);
+  await p.waitForSelector(schedule+'[aria-checked=false]');
+  await click(p,'#settings-backups [data-copy=manage]');
+  await p.waitForSelector('dialog .copy-empty');
+  await click(p,'dialog [data-copy=create]');
   await p.waitForSelector('dialog [data-copy=download]');
+  assert(!await p.locator('.copy-empty').count(),'empty state disappears with first backup');
   await click(p,'dialog [data-copy=automatic]');
+  assert(await get(p,'dialog [data-copy=enabled]').getAttribute('aria-checked')==='false','switch updates manager schedule');
   await p.reload();await ready(p);
   await p.waitForSelector('dialog [data-copy=automatic][aria-pressed=true]');
   await click(p,'dialog [data-copy=saved]');
   const rows=p.locator('dialog .copy-list article');
   assert(await rows.count()===1,'refresh did not repeat backup');
+  const name=(await rows.locator('strong').innerText()).trim();
+  assert(/^backup_\d{8}_\d{6}\.zip$/.test(name),'compact backup filename');
+  const [zip]=await Promise.all([p.waitForEvent('download'),click(p,'dialog [data-copy=download]')]);
+  assert(zip.suggestedFilename()===name&&!await zip.failure(),'backup download uses the displayed filename');
+  await zip.delete();
   assert(await rows.locator('.copy-tools button[aria-label] svg').count()===3,'backup actions have labels and icons');
   assert(await rows.evaluate(el=>el.scrollWidth<=el.clientWidth),'backup fits row');
   for(const action of ['restore','delete']){
@@ -458,6 +478,7 @@ async function checkNavigation(p){
   assert(await p.locator('#settings-backups [data-copy=manage]').isVisible(),'expanded backup section');
   assert(!await p.locator('dialog[open]').count(),'closed manager stays closed');
   await click(p,'[aria-controls=settings-logs]');
+  assert(await get(p,'[data-action=browse-logs]').getAttribute('aria-label')==='View logs','log viewer has an accessible name');
   await click(p,'[data-action=browse-logs]');
   await p.waitForSelector('[data-folder=request]');
   assert(!await get(p,'[data-admin]').isVisible(),'no administrative controls');
@@ -555,6 +576,17 @@ async function checkBudgets(p){
     await p.waitForSelector('.budget-sheet',{state:'detached'});
   }
   await setBudget('#settings-preferences .budget-edit','100');
+  await p.waitForSelector('#settings-preferences .budget-edit');
+  assert(await p.evaluate(()=>{
+    const controls=['.category-edit .action-glyph','#settings-preferences .budget-edit','[data-action=browse-logs]','[data-copy=manage]'];
+    const styles=controls.map(selector=>{
+      const node=document.querySelector(selector);
+      if(!node)return '';
+      const {width,height,color,backgroundColor,borderRadius}=getComputedStyle(node);
+      return [width,height,color,backgroundColor,borderRadius,getComputedStyle(node.querySelector('svg')).width].join('|');
+    });
+    return styles[0]&&styles.every(style=>style===styles[0]);
+  }),'settings actions use the monthly budget style');
   await click(p,'.nav-link[data-page=overview]');
   await click(p,'.budget-toggle');
   await setBudget('.budget-legend [data-budget-id=groceries]','10');
@@ -859,8 +891,20 @@ async function checkWarranties(p,go,save){
     await get(p,'#entry-form').evaluate(form=>{form.requestSubmit();form.requestSubmit();});
     assert(await p.locator('dialog[open][data-saving] .dialog-content[inert][aria-busy=true]').count()===1&&
       !await p.locator('dialog[open] :is(input,button,textarea,select):enabled').count(),'all attachment controls locked until confirmation');
+    // Reduced motion closes the form immediately. Observe the confirmed
+    // transition itself instead of depending on a particular frame duration.
+    await action.evaluate(button=>{
+      window.confirmedSave=false;
+      const observer=new MutationObserver(()=>{
+        if(button.dataset.savePhase==='saved'&&button.querySelector('.save-indicator path')){
+          window.confirmedSave=true;
+          observer.disconnect();
+        }
+      });
+      observer.observe(button,{attributes:true,attributeFilter:['data-save-phase']});
+    });
     resume();
-    await p.waitForSelector('#entry-form [data-save-phase=saved] .save-indicator path');
+    await p.waitForFunction(()=>window.confirmedSave);
   }finally{resume();await saving;await p.unroute('**/cloud-api/save',delay);}
   assert(requests===1,'repeat submits during upload send only one save');
   await click(p,'[data-action=expense-tab][data-tab=warranties]');
@@ -1162,7 +1206,15 @@ async function checkAttachmentReader(p,description){
   const buffer=await downloadPreview(p);
   await click(p,'.file-viewer [data-close]');
   await p.waitForSelector('.file-viewer',{state:'detached'});
+  let previews=0,originals=0;
+  const count=r=>{
+    if(r.url().endsWith('/file-previews'))previews++;
+    if(r.url().endsWith('/file'))originals++;
+  };
+  p.on('request',count);
   await click(p,'[data-action=edit-entry]');
+  await p.waitForSelector('.receipt-open .thumb img');
+  assert(previews===1&&!originals,'one small preview batch without fetching any originals');
   assert(await get(p,'[name=description]').inputValue()===description&&!await p.locator('gift').count(),'literal punctuation and angle brackets survive save, reload and edit');
   await checkGlass(p,'.dialog-head [data-close]');
   await get(p,'#receipt-files').setInputFiles({name:'Receipt & notes.pdf',mimeType:'application/pdf',buffer});
@@ -1188,6 +1240,12 @@ async function checkAttachmentReader(p,description){
   await p.keyboard.press('Escape');
   assert(await get(p,'#reader-share').isHidden()&&await get(p,'.file-viewer').isVisible(),'Escape closes the menu first');
   await p.keyboard.press('Escape');await p.waitForSelector('.file-viewer',{state:'detached'});
+  await click(p,'.receipt-open[data-view="0"]');
+  await p.waitForSelector('.reader-pages img');
+  assert(previews===1&&originals===1,'opening the same original twice reuses the dialog download');
+  p.off('request',count);
+  await click(p,'.file-viewer [data-close]');
+  await p.waitForSelector('.file-viewer',{state:'detached'});
   assert(await get(p,'[name=description]').inputValue()===description&&await p.locator('.receipt-open').count()===2,
     'preview preserves the editor and unsaved attachment');
   await p.keyboard.press('Escape');await p.waitForSelector('dialog[open]',{state:'detached'});

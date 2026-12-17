@@ -2,6 +2,8 @@
 const http=require('node:http');
 const fs=require('node:fs');
 const path=require('node:path');
+const zlib=require('node:zlib');
+const gzip=require('node:util').promisify(zlib.gzip);
 const logs=require('./logs');
 const diagnostics=require('./diagnostics');
 const {AsyncResource}=require('node:async_hooks');
@@ -26,6 +28,16 @@ const files=[
   ...fs.readdirSync('public/assets').filter(f=>f.endsWith('.svg')).map(f=>'assets/'+f)
 ];
 const assets=new Map(files.map(file=>['/'+file,fs.readFileSync(path.join('public',file))]));
+// Authenticated startup previously required several round trips in sequence.
+// Assemble the same local scripts in dependency order once per server start.
+// Preserve each script's own strict-mode directive and keep the CSP intact.
+const workspace=['store','motion','pickers','history','reports','budgets','insights','monthly','ledger-views',
+  'viewer','report-reader','report-pdf','diagnostics','receipts','reminders','warranty-data','warranties',
+  'settings','copies','transfer-data','transfers','app'];
+assets.set('/js/workspace.js',Buffer.from(workspace.map(name=>
+  '(()=>{\n'+assets.get('/js/'+name+'.js').toString()+'\n})();\n').join('')));
+const compressed=new Map();
+for(const [url,body] of assets)if(/\.(js|css)$/.test(url)&&body.length>=4096)compressed.set(url,zlib.gzipSync(body));
 // Lazy browser imports, pinned in package-lock. No remote scripts or account
 // data leave the browser to render a receipt or create a statement.
 for(const f of ['pdf','pdf.worker','pdf.renderer']){
@@ -81,17 +93,26 @@ function send(res,status,data){
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(data));
 }
+function acceptsGzip(req,res){
+  res.setHeader('Vary','Accept-Encoding');
+  return (req.headers['accept-encoding']||'').split(',').some(value=>{
+    const match=/^\s*gzip\s*(?:;\s*q\s*=\s*([01](?:\.\d{0,3})?))?\s*$/i.exec(value);
+    const quality=Number(match?.[1]??1);
+    return match&&quality>0&&quality<=1;
+  });
+}
 // A download link is a single-use lookup, bound to the same unlocked
 // session. It cannot authorize access on its own.
 const downloads=new Map();
 const exportsInProgress=new Map();
 setInterval(()=>{for(const [key,v] of exportsInProgress)if(v.expires<Date.now())exportsInProgress.delete(key);},15000).unref();
 setInterval(()=>{for(const [key,v] of downloads)if(v.expires<Date.now())downloads.delete(key);},15000).unref();
-let savingBytes=0;
+const uploads=require('./upload-queue')();
 async function api(req,res,site){
   const {nameOf,cookiePath}=site;
   const action=req.url.slice('/cloud-api/'.length);
-  const type=action==='copy-part'?'application/octet-stream':'application/json';
+  const receipts=action==='save'&&req.headers['content-type']==='application/octet-stream';
+  const type=action==='copy-part'||receipts?'application/octet-stream':'application/json';
   const native=req.method==='GET'&&/^(?:zip|logs)\/[a-f0-9]{64}$/.test(action);
   const download=native&&downloads.get(action);
   observe(native?(action.startsWith('logs/')?'archive_download':download?.export?'export_download':'zip-download'):action,res);
@@ -150,26 +171,69 @@ async function api(req,res,site){
   if(!Number.isInteger(size)||size<=0||size>max)fail('Request too large.',413);
   if(isPublic)await limit('auth-ip:'+(site===sites.remote||site.automatic?tunnelSource:source)(req),100,600);
   if(action==='copy-part')await limit('upload:'+ctx.sid,3000,60);
+  if(action==='copy-progress')await limit('copy-progress:'+ctx.sid,150,60);
   if(action.startsWith('log-'))await limit('diagnostics:'+ctx.sid,60,60);
   if(action==='copy-download')await limit('download:'+ctx.sid,60,60);
   if(action==='export-data')await limit('export:'+ctx.sid,20,600);
   if(action==='import-template')await limit('template:'+ctx.sid,60,600);
-  if(action==='save'||importing){
-    if(!ctx.account||!(await pool.query('SELECT 1 FROM sessions WHERE token=$1 AND user_id::text=$2 AND NOT locked',[ctx.sid,ctx.account])).rowCount)fail('Session expired.',401);
-    await limit('save:'+ctx.sid,120,60);
-    if(savingBytes+size>96*1024*1024)fail('Uploads are busy. Please retry shortly.',503);
-    savingBytes+=size;
+  const processRequest=()=>processBody(req,res,action,isPublic,ctx,cookies,receipts);
+  if(action!=='save'&&!importing)return processRequest();
+  if(!ctx.account)fail('Session expired.',401);
+  if((await heartbeat(ctx,'poll')).locked)fail('Centlet is locked.',423);
+  logs.bind(ctx.account);
+  await limit('save:'+ctx.sid,120,60);
+  if(receipts)clearTimeout(req.bodyDeadline);
+  // Wait before reading the body, with no checked-out database connection.
+  // The real transaction rechecks the session, PIN and revision after upload.
+  const cancel=new AbortController(),stop=()=>cancel.abort();
+  if(res.destroyed)fail('Request cancelled.',408);
+  res.once('close',stop);
+  const start=performance.now();
+  let release;
+  try{
+    release=await uploads.acquire(size,ctx.account,cancel.signal,receipts?150000:15000);
+    const waitMs=Math.round(performance.now()-start);
+    if(waitMs>=10)logs.record('upload_wait','info',{durationMs:waitMs,bytes:size,outcome:'ok'});
+    if(res.destroyed)fail('Request cancelled.',408);
+    return await processRequest();
+  }finally{
+    res.removeListener('close',stop);
+    release?.();
   }
-  try{return await processBody(req,res,action,isPublic,ctx,cookies);}
-  finally{if(action==='save'||importing)savingBytes-=size;}
 }
-async function processBody(req,res,action,isPublic,ctx,cookies){
+// The JSON manifest is the first line. Only the transport parser can supply
+// Buffer instances to ledger.upload. Never accept client offsets or paths.
+function receiptPacket(body){
+  const split=body.indexOf(10);
+  if(split<=0)fail();
+  const b=JSON.parse(body.toString('utf8',0,split));
+  if(!Array.isArray(b?.files)||!b.files.length||b.files.length>5&&!b.ledger)fail();
+  let start=split+1;
+  b.files=b.files.map(({key,size,thumbnail})=>{
+    if(!Number.isSafeInteger(size)||size<=0||size>10485760||start+size>body.length)fail();
+    const bytes=body.subarray(start,start+size);
+    start+=size;
+    return {key,bytes,thumbnail};
+  });
+  if(start!==body.length)fail();
+  return b;
+}
+async function processBody(req,res,action,isPublic,ctx,cookies,receipts){
   let b;
   try{
-    const parts=[];
-    for await(const chunk of req)parts.push(chunk);
-    const body=Buffer.concat(parts);
+    const start=performance.now();
+    const body=Buffer.allocUnsafe(Number(req.headers['content-length']));
+    let offset=0;
+    for await(const chunk of req){
+      if(offset+chunk.length>body.length)fail();
+      offset+=chunk.copy(body,offset);
+    }
+    if(offset!==body.length)fail();
     if(action==='copy-part')b={id:req.headers['x-copy'],offset:Number(req.headers['x-offset']),data:body};
+    else if(receipts){
+      b=receiptPacket(body);
+      logs.record('upload_received','info',{phase:'upload',durationMs:Math.ceil(performance.now()-start),bytes:body.length,count:b.files.length});
+    }
     else b=JSON.parse(body.toString());
   }catch{fail();}
   if(!b||typeof b!=='object'||Array.isArray(b))fail();
@@ -214,16 +278,34 @@ async function processBody(req,res,action,isPublic,ctx,cookies){
   }
   if(ctx.flowChanged)res.setHeader('X-Centlet-Step',ctx.flow);
   if(cookies.length)res.setHeader('Set-Cookie',cookies);
+  if(action==='file'&&Buffer.isBuffer(data.bytes)){
+    res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':data.bytes.length,
+      'Content-Disposition':'attachment','X-Receipt-Type':data.mime});
+    return res.end(data.bytes);
+  }
   if(action==='unlock'&&(data.wrong||data.signedOut))res.logOutcome='denied';
   else if(action==='login'&&data.needsFactor)res.logOutcome='factor_required';
   else if(data?.signedIn)res.logOutcome=data.recovered?'recovered':'signed_in';
   else if(data?.signedOut)res.logOutcome='signed_out';
+  // Compress only the read-only state snapshot. It never reflects request
+  // parameters or contains sign-in tokens. Never cache a user's ledger.
+  if(action==='state'&&data.ledger&&acceptsGzip(req,res)){
+    const body=JSON.stringify(data);
+    const encoded=body.length>=32768?await gzip(body,{level:1}):body;
+    if(Buffer.isBuffer(encoded))res.setHeader('Content-Encoding','gzip');
+    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
+    return res.end(encoded);
+  }
   send(res,200,data);
 }
 // Leave a grace interval beyond the advertised keep-alive window for a
 // client already reusing a connection near its idle deadline.
-const server=http.createServer({requestTimeout:60000,headersTimeout:12000,
+const server=http.createServer({requestTimeout:300000,headersTimeout:12000,
   keepAliveTimeout:25000,keepAliveTimeoutBuffer:5000},async(req,res)=>{
+  // Only authenticated, rate-limited binary saves get the longer body
+  // deadline. A full 50 MiB cannot fit into 60 seconds on many uplinks.
+  req.bodyDeadline=setTimeout(()=>{if(!req.complete)req.destroy();},60000).unref();
+  req.once('close',()=>clearTimeout(req.bodyDeadline));
   res.setHeader('Cache-Control','private, no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cross-Origin-Opener-Policy','same-origin');
@@ -268,14 +350,18 @@ const server=http.createServer({requestTimeout:60000,headersTimeout:12000,
     // styles, API responses and downloads eligible for transport compression.
     if(file.endsWith('.html'))res.setHeader('Cache-Control','private, no-store, no-transform');
     const type=mime[path.extname(file)];
+    const zipped=compressed.has(file)&&acceptsGzip(req,res);
+    if(zipped)res.setHeader('Content-Encoding','gzip');
     res.writeHead(200,{'Content-Type':type.startsWith('image/')?type:type+'; charset=utf-8'});
-    res.end(assets.get(file));
+    res.end((zipped?compressed:assets).get(file));
   }catch(e){
     res.logCode=e.code;
     if(!e.status&&!res.hasHeader('X-Request-Id'))logs.record('unhandled_request','error',{error:e});
     if(res.headersSent)return res.destroy();
     if(!e.status)console.error('Request failed');
-    if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Unable to complete this request. Please retry.'});
+    if(e.code==='UPLOAD_BUSY')res.setHeader('Retry-After','5');
+    if(!res.headersSent)send(res,e.status||500,{error:e.status?e.message:'Unable to complete this request. Please retry.',
+      ...(e.code==='UPLOAD_BUSY'||e.code==='STORAGE_MISMATCH'?{code:e.code}:{})});
   }
 });
 server.on('error',error=>{
